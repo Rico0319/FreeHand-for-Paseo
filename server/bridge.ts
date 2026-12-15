@@ -65,6 +65,16 @@ class PaseoServer(acp.Server):
             response = super().open(params, load=load)
         sid = params["sessionId"] if load else response["sessionId"]
         self.ctl = self.sessions[sid].ctl
+        self.questions = os.environ.pop("PASEO_FH_ASK", "") == "1" and "paseo" in (self.ctl.mcp_names or [])
+        if self.questions:
+            self.ctl.agent.prompt += (
+                "\nFor decisions that need the user, ask asynchronously through bash with "
+                f"{session.own_command()} mcp call paseo ask_user_question "
+                "'{\"questions\":[{\"title\":\"Which format?\","
+                "\"options\":[\"PDF\",\"Markdown\"]}]}' (1-4 questions, omit options for text, multiSelect for multiple choices). Use the user's language. "
+                "Continue independent work without waiting or polling. An answer arrives as a user message. "
+                "Never assume approval or ask for secrets.\n"
+            )
         cfg = self.ctl.agent.cfg
         base = session.new_config(self.ctl.cwd, interactive=True, overrides=self.overrides)
         scope = ui.models_scope(cfg)
@@ -88,6 +98,17 @@ class PaseoServer(acp.Server):
         return options
 
     def dispatch(self, method, params, rid):
+        if method == "_freehand/answer" and getattr(self, "questions", False):
+            text = acp.string(params, "text")
+            # Queue only while FreeHand can consume a message in this turn.
+            # A late answer goes back through Paseo as an ordinary follow-up.
+            with self.ctl.lock:
+                if self.ctl.stopping:
+                    raise acp.RpcError(-32000, "FreeHand is stopping.")
+                if self.ctl.busy and self.ctl.agent.meta.get("status") == "running":
+                    self.ctl.agent.queue_message(text)
+                    return {"queued": True}
+            return {"queued": False}
         if method != "session/set_config_option":
             return super().dispatch(method, params, rid)
         conv = self.sessions.get(acp.string(params, "sessionId"))

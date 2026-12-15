@@ -63,6 +63,30 @@ FreeHand reports the effort levels available for each model and adjusts the curr
 
 The plugin launches FreeHand's Python interpreter in isolated mode and extends its ACP server in memory. The bridge adds `session/set_config_option`, calls FreeHand's controller under the session lock and suppresses its global preference write. No installed FreeHand files change. This uses internal APIs from FreeHand 0.1.5. Re-run the tests after FreeHand upgrades. A gateway model that needs a different wire format requires a new FreeHand session to avoid rewriting the transcript.
 
+## Ask the user without pausing work
+
+With Paseo agent tools enabled, FreeHand can send a native question card while it continues independent work. You can choose an option, select several when offered, type a custom answer or dismiss the card. A single card holds up to four questions.
+
+![Paseo question card with two tabs, PDF and Markdown choices and a custom answer field](assets/ask-user.png)
+
+For example, ask FreeHand to prepare a report, ask you which format to export, and keep checking the figures while you decide. FreeHand decides when to ask. A short instruction in the FreeHand process explains how to call the tool from Bash. A model can also invoke it directly with a command like this inside a Paseo session.
+
+```sh
+freehand mcp call paseo ask_user_question - <<'JSON'
+{"questions":[
+  {"title":"Which format should I export?","options":["PDF","Markdown"]},
+  {"title":"Any extra notes?"}
+]}
+JSON
+```
+
+For multiple selections, add `"multiSelect": true` to a question. Each question accepts up to eight choices. Only one card can be pending at a time.
+
+- During a turn the answer goes to FreeHand’s message queue. An in-progress command can finish before the model sees it.
+- When the turn has finished, answering starts a follow-up in the same chat. Dismissing the card sends no answer. Stop, failure or a runtime reload can discard a pending card.
+- Answers enter the chat history and go to the configured model. Avoid sensitive information. These questions do not provide a command approval gate.
+- The tool is scoped to foreground FreeHand chats. Check for `ask_user_question` with `freehand mcp tools paseo` inside the session. If Paseo MCP tools are disabled, the model can still ask in ordinary chat.
+
 ## Switch providers
 
 Select another provider in the same Paseo composer, choose its model, and send a message. To return, select FreeHand and send the next message. Paseo keeps one agent ID, records the switches on the timeline and opens a new native session at each switch. The destination receives a bounded summary of recent conversation history, which may include tool output. Only switch to a provider you trust with that context. Returning to FreeHand starts a new native session with this handoff. The earlier FreeHand session remains on disk.
@@ -84,6 +108,7 @@ Use Node.js 22.18 or later for the tests and import helper. From a clone, instal
 npm ci --ignore-scripts
 npm run typecheck
 npm test
+npm run test:ask
 npm run test:switch
 ```
 
@@ -93,7 +118,9 @@ For a local installation, run `paseo plugin install "$PWD"` instead of the Git i
 
 `npm test` runs the index and provider tests with a temporary home, the real FreeHand executable and a loopback model fixture. Set `FREEHAND_BIN` to override the executable. Installer tests use Python 3 with the standard `venv` module and stubbed release responses.
 
-`npm run test:switch` requires the `paseo`, `freehand`, `pi` and `codex` CLIs on PATH. It starts a disposable local daemon, imports a CLI session and verifies FreeHand → Pi → FreeHand → Codex → FreeHand. It checks actual requests to the local model endpoints, the timeline after reload and the import picker. Neither test command requires a paid model call.
+`npm run test:ask` uses a temporary Paseo daemon and a local model fixture to check asynchronous questions, mid-turn answers, follow-ups and dismissal. It requires `paseo` and `freehand` on PATH.
+
+`npm run test:switch` requires the `paseo`, `freehand`, `pi` and `codex` CLIs on PATH. It starts a disposable local daemon, imports a CLI session and verifies FreeHand → Pi → FreeHand → Codex → FreeHand. It checks actual requests to the local model endpoints, the timeline after reload and the import picker. All tests run without paid model calls.
 
 ## License and attribution
 

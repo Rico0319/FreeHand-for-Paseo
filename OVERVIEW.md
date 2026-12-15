@@ -8,6 +8,12 @@ The plugin runs on the daemon host. It opens FreeHand through the Agent Client P
 
 Paseo replays messages, reasoning and tool output on import. The next prompt continues the original FreeHand session. Switching to another provider starts a new native session and sends that provider recent conversation history, which can include tool output. Paseo keeps the combined timeline.
 
+## Questions during a task
+
+In foreground chats with Paseo tools enabled, FreeHand can ask up to four questions on a native Paseo card and continue other work. Answer during the turn or respond later to start a follow-up. Dismissing a question sends no answer. Pending cards are held in memory and can disappear on reload.
+
+The plugin adds a short tool hint to FreeHand’s prompt. It uses Paseo’s MCP tool transport, so Bash remains FreeHand’s only native tool. Answers enter the conversation and go to the model service. Avoid entering secrets. Questions do not control command execution.
+
 ## Setup
 
 Use Paseo 0.21.3 or later on a Linux or macOS daemon host. The plugin was tested on Linux with FreeHand 0.1.5. Install the FreeHand Python CLI separately, sign in with `freehand login` or configure a model service, and make sure the daemon can find `freehand`. If your launcher has no Python path in its first line, set `PASEO_FREEHAND_PYTHON` to the absolute path of the Python executable in FreeHand’s environment.

@@ -12,35 +12,39 @@ import {
 } from "@getpaseo/plugin/server/provider";
 import { acpConfig, acpLaunch, catalog, mode } from "./catalog.ts";
 import { freehandHome, listSessions, persistence, replayTask, sessionUsage } from "./sessions.ts";
+import { Questions, questionPrefix } from "./questions.ts";
 
 const docs = "https://github.com/microsoft/FreeHand";
-const acp = runAcpProvider({
-  id: "freehand",
-  label: "FreeHand",
-  icon: "server/icon.svg",
-  description: "Microsoft FreeHand. Runs tools without approval prompts.",
-  command: ["freehand", "acp"],
-  transformers: [
-    {
-      async configure(change, context) {
-        if (change.target === "mode" && change.value === mode.id) return "handled";
-        if (
-          change.target === "thinking" &&
-          (change.value === null || change.value === "default") &&
-          !context.catalog().thinkingOptions?.length
-        )
-          return "handled";
-        if ((change.target === "model" || change.target === "thinking") && change.value === null) {
-          await context.apply({ ...change, value: "default" });
-          return "handled";
-        }
-        return "pass";
+export function createProvider(questions = new Questions()): ProviderRegistration {
+  const acp = runAcpProvider({
+    id: "freehand",
+    label: "FreeHand",
+    icon: "server/icon.svg",
+    description: "Microsoft FreeHand. Runs tools without approval prompts.",
+    command: ["freehand", "acp"],
+    transformers: [
+      {
+        async configure(change, context) {
+          if (change.target === "mode" && change.value === mode.id) {
+            questions.connect(context.sessionId, context.request);
+            return "handled";
+          }
+          if (
+            change.target === "thinking" &&
+            (change.value === null || change.value === "default") &&
+            !context.catalog().thinkingOptions?.length
+          )
+            return "handled";
+          if ((change.target === "model" || change.target === "thinking") && change.value === null) {
+            await context.apply({ ...change, value: "default" });
+            return "handled";
+          }
+          return "pass";
+        },
       },
-    },
-  ],
-});
+    ],
+  });
 
-export function createProvider(): ProviderRegistration {
   return {
     ...acp,
     docsUrl: docs + "/blob/main/docs/acp.md",
@@ -50,7 +54,7 @@ export function createProvider(): ProviderRegistration {
       if (!launch) throw new Error("Paseo did not resolve the FreeHand command.");
       const runtime = await acpLaunch(launch);
       const connection = await acp.connect({ ...request, launch: runtime });
-      return adapt(connection, runtime, request.capabilities);
+      return adapt(connection, runtime, request.capabilities, questions);
     },
   };
 }
@@ -61,11 +65,12 @@ function adapt(
   acp: ProviderConnection,
   launch: ProviderLaunch,
   offered: readonly string[],
+  questions: Questions,
 ): ProviderConnection {
   // FreeHand implements session/load but omits session/list. Supply the local
   // index and use the same persistence format the adapter emits on open.
   const capabilities: readonly string[] = negotiateProviderCapabilities(offered, [
-    ...acp.capabilities.filter((c) => !["permission", "prompt.command"].includes(c)),
+    ...acp.capabilities.filter((c) => c !== "prompt.command"),
     "session.list",
   ]);
   const listeners = new Set<(event: ProviderEvent) => void>();
@@ -92,9 +97,13 @@ function adapt(
   }
 
   const unsubscribe = acp.onEvent((event) => {
+    questions.observe(event);
     if (event.type === "request.failed") {
       const session = opening.get(event.requestId);
-      if (session) tasks.delete(session.sessionId);
+      if (session) {
+        tasks.delete(session.sessionId);
+        questions.close(session.sessionId);
+      }
       opening.delete(event.requestId);
     }
     if (event.type === "timeline.item" || event.type === "session.opened") {
@@ -172,6 +181,8 @@ function adapt(
           .finally(() => pending.delete(input.requestId));
         return;
       }
+      if (input.type === "session.permission" && input.permissionId.startsWith(questionPrefix))
+        return questions.respond(input);
       if (input.type !== "session.open") return acp.send(input);
       // A malformed import must never silently create a different session.
       if (input.persistence && !persistence.safeParse(input.persistence).success) {
@@ -189,18 +200,30 @@ function adapt(
         const task = await replayTask(home, id, config.cwd).catch(() => undefined);
         if (task) tasks.set(input.sessionId, task);
       }
+      const agentId = config.env.PASEO_AGENT_ID;
+      if (agentId && config.env.PASEO_FH_ASK === "1" && capabilities.includes("permission")) {
+        questions.open(input.sessionId, agentId, emit);
+        // Applying the fixed mode once gives the transformer the ACP request
+        // function bound to this exact session, also on imports and resumes.
+        config.mode = mode.id;
+      } else {
+        config.env = { ...config.env, PASEO_FH_ASK: "" };
+      }
       opening.set(input.requestId, { home, sessionId: input.sessionId });
       try {
         await acp.send({ ...input, config });
       } catch (error) {
         opening.delete(input.requestId);
         tasks.delete(input.sessionId);
+        questions.close(input.sessionId);
         throw error;
       }
     },
     async close() {
       closed = true;
       for (const request of pending.values()) request.abort();
+      for (const id of opened.keys()) questions.close(id);
+      for (const { sessionId } of opening.values()) questions.close(sessionId);
       unsubscribe();
       listeners.clear();
       await acp.close();

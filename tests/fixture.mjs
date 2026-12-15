@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 
 // A local Chat Completions service, including a real streamed shell invocation.
-export async function fixture() {
+export async function fixture(commandFor) {
   const home = await mkdtemp(join(tmpdir(), "paseo-freehand-"));
   const cwd = join(home, "project with spaces");
   await mkdir(cwd);
@@ -74,12 +74,20 @@ export async function fixture() {
       send({ content: "waiting" });
       return;
     }
-    if (last.content?.trim?.().endsWith("run the tool")) {
-      const args = JSON.stringify({ command: "printf test-marker", description: "Test shell" });
+    const command =
+      commandFor?.(request) ??
+      (last.content?.trim?.().endsWith("run the tool") ? "printf test-marker" : null);
+    if (command) {
+      const args = JSON.stringify({ command, description: "Test shell" });
       send(
         {
           tool_calls: [
-            { index: 0, id: "call_1", type: "function", function: { name: "bash", arguments: args } },
+            {
+              index: 0,
+              id: "call_" + requests.length,
+              type: "function",
+              function: { name: "bash", arguments: args },
+            },
           ],
         },
         "tool_calls",
