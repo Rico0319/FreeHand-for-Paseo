@@ -1,7 +1,7 @@
 {
   "name": "freehand-for-paseo",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.2.3",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",

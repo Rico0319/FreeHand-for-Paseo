@@ -2,7 +2,7 @@
 
 The provider icon (`server/icon.svg`) and registry icon (`assets/icon.png`) use the
 FreeHand mark from [Microsoft FreeHand's README artwork](https://github.com/microsoft/FreeHand/blob/main/docs/assets/readme-header-dark.svg).
-The icon isolates the mark from the header and renders it on a transparent square.
+Both icons isolate the mark on a transparent square. The provider SVG approximates the original gradients with overlapping solid-color vector paths so repeated icons do not share paint IDs.
 This is an independent community integration. The name and mark identify the supported CLI.
 
 [Upstream license](https://github.com/microsoft/FreeHand/blob/main/LICENSE)

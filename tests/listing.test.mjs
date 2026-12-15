@@ -21,3 +21,14 @@ test("registry PNG and provider SVG are distinct, packaged icons", async () => {
   assert.equal(findSvgIconProblem((await read(provider.icon)).toString()), null);
   assert.ok((await read("README.md")).toString().includes(manifest.icon));
 });
+
+// Paseo inlines one copy per tab and model row. A hidden copy can
+// intercept document-wide gradient references from all subsequent copies.
+test("provider logo keeps independent colors when multiple icons share a document", async () => {
+  const svg = (await read(createProvider().icon)).toString();
+  assert.doesNotMatch(svg, /\b(?:id|href)\s*=|url\s*\(|<(?:image|use|defs)\b/i);
+  const colors = new Set([...svg.matchAll(/fill="(#[0-9a-f]{6})"/gi)].map((m) => m[1]));
+  for (const color of ["#FF4A4A", "#FFC42E", "#22C3F3", "#3A78FF"]) {
+    assert.ok(colors.has(color), `Missing FreeHand color ${color}`);
+  }
+});
