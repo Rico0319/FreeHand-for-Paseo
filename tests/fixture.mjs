@@ -15,10 +15,48 @@ export async function fixture() {
       res.setHeader("Content-Type", "application/json");
       return res.end(JSON.stringify({ data: [{ id: "test-a" }, { id: "test-b" }] }));
     }
+    if (req.method !== "POST") {
+      res.writeHead(404);
+      return res.end();
+    }
     let text = "";
     for await (const chunk of req) text += chunk;
+    if (!text || !text.startsWith("{")) {
+      res.writeHead(400);
+      return res.end();
+    }
     const request = JSON.parse(text);
     requests.push(request);
+    if (req.url.endsWith("/responses")) {
+      const id = "resp_" + requests.length;
+      const item = {
+        type: "message",
+        id: "msg_" + requests.length,
+        role: "assistant",
+        status: "completed",
+        content: [{ type: "output_text", text: "Codex fixture reply", annotations: [] }],
+      };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      for (const event of [
+        { type: "response.created", response: { id, status: "in_progress", output: [] } },
+        { type: "response.output_item.done", output_index: 0, item },
+        {
+          type: "response.completed",
+          response: {
+            id,
+            status: "completed",
+            output: [item],
+            usage: { input_tokens: 24, output_tokens: 8, total_tokens: 32 },
+          },
+        },
+      ])
+        res.write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+      return res.end();
+    }
+    if (!request.messages) {
+      res.writeHead(404);
+      return res.end();
+    }
     const last = request.messages.at(-1);
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     function send(delta, finish_reason = null) {
@@ -69,6 +107,7 @@ export async function fixture() {
       api_base: "http://127.0.0.1:" + server.address().port + "/v1",
       api_key_env: "TEST_KEY",
       retry_budget_s: 0,
+      session_titles: "off",
       reasoning_effort: "medium",
     }),
   );
@@ -77,6 +116,7 @@ export async function fixture() {
     cwd,
     env,
     requests,
+    baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     async close() {
       server.closeAllConnections();
       server.close();

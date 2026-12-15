@@ -1,7 +1,7 @@
 import { constants, lstatSync, readFileSync } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { ProviderInput, ProviderSessionSummary } from "@getpaseo/plugin/server/provider";
 
@@ -146,7 +146,7 @@ export async function listSessions(home: string, filters: Filters = {}, signal?:
     .slice(0, filters.limit);
 }
 
-// The adapter emits config and ready synchronously after session.opened.
+// Capture usage before forwarding the synchronous ready or turn-end event.
 // Read only small snapshots here, never messages or the transcript.
 function snapshot<T>(path: string, schema: z.ZodType<T>) {
   try {
@@ -160,11 +160,6 @@ function snapshot<T>(path: string, schema: z.ZodType<T>) {
 }
 
 const configSchema = z.object({
-  model: z.string().optional(),
-  reasoning_effort: z
-    .string()
-    .nullish()
-    .transform((v) => v ?? undefined),
   context_window: z
     .number()
     .positive()
@@ -181,19 +176,15 @@ const usageSchema = z.object({
   cost_known: z.boolean().optional(),
 });
 
-export function savedSession(dir: string) {
-  return { dir, ...snapshot(join(dir, "config.json"), configSchema) };
-}
-
-export function sessionUsage(saved: ReturnType<typeof savedSession>) {
-  const meta = snapshot(join(saved.dir, ".state", "meta.json"), usageSchema);
+export function sessionUsage(dir: string) {
+  const meta = snapshot(join(dir, ".state", "meta.json"), usageSchema);
   if (!meta) return;
   return {
     inputTokens: meta.input_tokens,
     cachedInputTokens: meta.cached_tokens,
     outputTokens: meta.output_tokens,
     contextWindowUsedTokens: meta.last_context_tokens,
-    contextWindowMaxTokens: saved.context_window,
+    contextWindowMaxTokens: snapshot(join(dir, "config.json"), configSchema)?.context_window,
     totalCostUsd: meta.cost_known === false ? undefined : meta.cost_usd,
   };
 }

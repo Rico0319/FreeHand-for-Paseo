@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execCommand } from "@getpaseo/plugin/server";
 import { PROVIDER_CAPABILITIES, ProviderEventSchema } from "@getpaseo/plugin/server/provider";
@@ -149,5 +149,87 @@ test("invalid handles, lost sessions and incorrect directories never start new c
     await open("bad", { version: 1, data }, "replay", {}, true);
   }
   await open("bad", item.persistence, "replay", { cwd: home }, true);
+  assert.deepEqual(await readdir(join(home, "sessions")), [item.persistence.data.sessionId]);
+});
+
+test("switch models and effort between prompts, isolate defaults, persist and replay", async (t) => {
+  const { home, request, send, open, prompt, requests, connection } = await setup(t);
+  assert.ok(connection.capabilities.includes("session.configure"));
+  const before = await readFile(join(home, "config.json"), "utf8");
+  await writeFile(
+    join(home, "models.json"),
+    JSON.stringify({
+      efforts: {
+        "127.0.0.1": { "gpt-6-fixture": "low high", "gpt-5-fixture": "none medium high", "test-b": "" },
+      },
+    }),
+  );
+  const first = await open("a", undefined, "skip", { model: "gpt-5-fixture", thinkingOption: "medium" });
+  const persistence = first.find((e) => e.persistence).persistence;
+  await open("b", undefined, "skip", { model: "gpt-5-fixture", thinkingOption: "medium" });
+  const change = async (changes, fail = false) => {
+    const result = await send(
+      request("session.configure", { sessionId: "a", changes }),
+      undefined,
+      fail,
+    );
+    if (fail) return result.at(-1).error;
+    assert.equal(result.at(-1).type, "request.completed");
+    return result.find((e) => e.config).config;
+  };
+  await prompt("a", "My project is River");
+  const switched = await change({ model: "gpt-6-fixture" });
+  assert.equal(switched.model, "gpt-6-fixture");
+  assert.equal(switched.thinkingOption, "high");
+  assert.deepEqual(
+    switched.thinkingOptions.map((e) => e.id),
+    ["low", "high"],
+  );
+  await change({ thinkingOption: "low" });
+  await change({ thinkingOption: "max" }, true);
+  await prompt("a", "What is my project?");
+  await prompt("b", "unrelated");
+  assert.match(JSON.stringify(requests[1].messages), /My project is River/);
+  assert.deepEqual(
+    requests.map((r) => [r.model, r.reasoning_effort]),
+    [
+      ["gpt-5-fixture", "medium"],
+      ["gpt-6-fixture", "low"],
+      ["gpt-5-fixture", "medium"],
+    ],
+  );
+  assert.equal(await readFile(join(home, "config.json"), "utf8"), before);
+  await send(request("session.close", { sessionId: "a" }));
+  const reopened = await open("a", persistence);
+  assert.deepEqual(reopened.find((e) => e.persistence).persistence, persistence);
+  const saved = reopened.find((e) => e.config).config;
+  assert.equal(saved.model, "gpt-6-fixture");
+  assert.equal(saved.thinkingOption, "low");
+  assert.equal((await change({ thinkingOption: null })).thinkingOption, "high");
+  assert.deepEqual((await change({ model: "test-b" })).thinkingOptions, []);
+  assert.equal((await change({ model: null })).model, "test-a");
+});
+
+test("reconfigure an imported session and reject changes while a turn runs", async (t) => {
+  const { home, env, cwd, request, send, open, prompt, requests } = await setup(t);
+  await execCommand(command, ["-p", "initial CLI task"], { cwd, env, timeout: 10000 });
+  const [
+    {
+      sessions: [item],
+    },
+  ] = await send(request("sessions"));
+  const replay = await open("imported", item.persistence);
+  assert.ok(replay.find((e) => e.capabilities).capabilities.includes("session.configure"));
+  const change = (changes, fail = false) =>
+    send(request("session.configure", { sessionId: "imported", changes }), undefined, fail);
+  await change({ model: "gpt-6-fixture", thinkingOption: "high" });
+  await prompt("imported", "wait", (e) => e.item?.text === "waiting");
+  const failed = await change({ thinkingOption: "low" }, true);
+  assert.match(failed.at(-1).error.message, /current turn/);
+  await send(request("session.interrupt", { sessionId: "imported" }));
+  await prompt("imported", "continue");
+  assert.equal(requests.at(-1).model, "gpt-6-fixture");
+  assert.equal(requests.at(-1).reasoning_effort, "high");
+  assert.match(JSON.stringify(requests.at(-1).messages), /initial CLI task/);
   assert.deepEqual(await readdir(join(home, "sessions")), [item.persistence.data.sessionId]);
 });

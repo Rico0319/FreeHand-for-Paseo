@@ -11,14 +11,7 @@ import {
   type ProviderRegistration,
 } from "@getpaseo/plugin/server/provider";
 import { acpConfig, acpLaunch, catalog, cliArgs, mode } from "./catalog.ts";
-import {
-  freehandHome,
-  listSessions,
-  persistence,
-  replayTask,
-  savedSession,
-  sessionUsage,
-} from "./sessions.ts";
+import { freehandHome, listSessions, persistence, replayTask, sessionUsage } from "./sessions.ts";
 
 const docs = "https://github.com/microsoft/FreeHand";
 const acp = runAcpProvider({
@@ -27,6 +20,24 @@ const acp = runAcpProvider({
   icon: "server/icon.svg",
   description: "Microsoft FreeHand. Runs tools without approval prompts.",
   command: ["freehand", "acp"],
+  transformers: [
+    {
+      async configure(change, context) {
+        if (change.target === "mode" && change.value === mode.id) return "handled";
+        if (
+          change.target === "thinking" &&
+          (change.value === null || change.value === "default") &&
+          !context.catalog().thinkingOptions?.length
+        )
+          return "handled";
+        if ((change.target === "model" || change.target === "thinking") && change.value === null) {
+          await context.apply({ ...change, value: "default" });
+          return "handled";
+        }
+        return "pass";
+      },
+    },
+  ],
 });
 
 export function createProvider(): ProviderRegistration {
@@ -49,23 +60,14 @@ export function createProvider(): ProviderRegistration {
     async connect(request) {
       const { launch } = request;
       if (!launch) throw new Error("Paseo did not resolve the FreeHand command.");
-      const connection = await acp.connect({ ...request, launch: acpLaunch(launch) });
-      return adapt(connection, launch, request.capabilities);
+      const runtime = await acpLaunch(launch);
+      const connection = await acp.connect({ ...request, launch: runtime });
+      return adapt(connection, runtime, request.capabilities);
     },
   };
 }
 
 type Lookup = Extract<ProviderInput, { type: "catalog" | "sessions" }>;
-
-async function lookup(
-  input: Lookup,
-  launch: ProviderLaunch,
-  signal: AbortSignal,
-): Promise<ProviderEvent> {
-  const { type, requestId } = input;
-  if (type === "catalog") return { type, requestId, catalog: await catalog(launch, signal) };
-  return { type, requestId, sessions: await listSessions(freehandHome(launch.env), input, signal) };
-}
 
 function adapt(
   acp: ProviderConnection,
@@ -75,17 +77,27 @@ function adapt(
   // FreeHand implements session/load but omits session/list. Supply the local
   // index and use the same persistence format the adapter emits on open.
   const capabilities: readonly string[] = negotiateProviderCapabilities(offered, [
-    ...acp.capabilities.filter(
-      (c) => !["session.configure", "permission", "prompt.command"].includes(c),
-    ),
+    ...acp.capabilities.filter((c) => !["permission", "prompt.command"].includes(c)),
     "session.list",
   ]);
   const listeners = new Set<(event: ProviderEvent) => void>();
   const pending = new Map<string, AbortController>();
-  const opened = new Map<string, ReturnType<typeof savedSession>>();
+  const opened = new Map<string, string>();
   const opening = new Map<string, { home: string; sessionId: string }>();
   const tasks = new Map<string, string>();
   let closed = false;
+  let choices = "";
+
+  async function lookup(input: Lookup, signal: AbortSignal): Promise<ProviderEvent> {
+    const { type, requestId } = input;
+    if (type === "catalog") {
+      const result = await catalog(launch, signal);
+      signal.throwIfAborted();
+      choices = result.choices;
+      return { type, requestId, catalog: result.catalog };
+    }
+    return { type, requestId, sessions: await listSessions(freehandHome(launch.env), input, signal) };
+  }
 
   function emit(event: ProviderEvent) {
     if (!closed) for (const listener of listeners) listener(event);
@@ -120,34 +132,18 @@ function adapt(
       opening.delete(event.requestId!);
       const handle = persistence.safeParse(event.persistence);
       if (home && handle.success) {
-        opened.set(event.sessionId, savedSession(join(home, "sessions", handle.data.data.sessionId)));
+        opened.set(event.sessionId, join(home, "sessions", handle.data.data.sessionId));
       }
       emit({ ...event, capabilities: event.capabilities.filter((c) => capabilities.includes(c)) });
       return;
     }
     if (event.type === "session.config") {
-      const saved = opened.get(event.sessionId);
-      const model = saved?.model;
-      const effort = saved?.reasoning_effort;
-      emit({
-        ...event,
-        config: {
-          ...event.config,
-          mode: mode.id,
-          modes: [mode],
-          model,
-          thinkingOption: effort,
-          models: model
-            ? [{ id: model, label: model, contextWindowMaxTokens: saved.context_window }]
-            : [],
-          thinkingOptions: effort ? [{ id: effort, label: effort }] : [],
-        },
-      });
+      emit({ ...event, config: { ...event.config, mode: mode.id, modes: [mode] } });
       return;
     }
     if (event.type === "session.ready" || (event.type === "session.turn" && event.state !== "started")) {
-      const saved = opened.get(event.sessionId);
-      const usage = saved && sessionUsage(saved);
+      const directory = opened.get(event.sessionId);
+      const usage = directory && sessionUsage(directory);
       if (usage) emit({ type: "session.usage", sessionId: event.sessionId, usage });
     }
     if (event.type === "session.closed") opened.delete(event.sessionId);
@@ -171,7 +167,7 @@ function adapt(
       if (input.type === "sessions" || input.type === "catalog") {
         const controller = new AbortController();
         pending.set(input.requestId, controller);
-        void lookup(input, launch, controller.signal)
+        void lookup(input, controller.signal)
           .then(
             (event) => {
               if (!controller.signal.aborted) emit(event);
@@ -198,7 +194,7 @@ function adapt(
         });
         return;
       }
-      const config = acpConfig(input.config, !!input.persistence);
+      const config = acpConfig(input.config, !!input.persistence, choices);
       const home = freehandHome({ ...launch.env, ...config.env });
       if (input.persistence && input.history === "replay") {
         const id = persistence.parse(input.persistence).data.sessionId;
