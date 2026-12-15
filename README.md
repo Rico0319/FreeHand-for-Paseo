@@ -1,0 +1,60 @@
+# FreeHand for Paseo
+
+A server-side Paseo provider for [Microsoft FreeHand](https://github.com/microsoft/FreeHand). It adds FreeHand to the model picker and makes existing terminal and web conversations available in Paseo's **Import session** picker.
+
+## Install on the daemon host
+
+Tested with Paseo 0.21.3 and FreeHand 0.1.5 on Linux. The launcher uses `/bin/sh`. The plugin uses the SDK and Zod supplied by Paseo. The tests and optional import helper use Node.js 22.18+ and the dependencies in the lockfile.
+
+1. Verify that `freehand acp --help` works and FreeHand is configured under the daemon account. Use `freehand login` if needed.
+2. Enable trusted plugins in Paseo. Only one installed provider can use the ID `freehand`.
+3. From this project directory, run the following commands.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+paseo plugin install "$PWD"
+paseo plugin ls freehand-for-paseo
+paseo provider diagnostic freehand
+```
+
+Paseo loads the local directory in place. Keep it at the same path. After edits, run `npm run typecheck && paseo plugin reload freehand-for-paseo`.
+
+**FreeHand runs unattended.** Commands, file changes and MCP tools run with the daemon account's access. FreeHand 0.1.5 does not send permission requests to Paseo. Only open trusted projects and sessions. A plugin runs unsandboxed.
+
+## Continue a conversation
+
+1. Finish any running turn in the original FreeHand client.
+2. Choose **Import session** in Paseo. Search by session title or FreeHand ID. A workspace picker only shows chats for that working directory. Use the original folder or the host-wide picker.
+3. Select the FreeHand entry. Paseo loads the conversation and stores its timeline. Sending a message continues the same FreeHand session. Paseo excludes already imported entries from future results.
+
+From the daemon host, you can also pass a full ID or unique prefix from `freehand sessions --all` to the helper in this checkout.
+
+```sh
+freehand sessions --all
+npm run import -- SESSION_ID
+```
+
+Replace `SESSION_ID` with the ID. The helper reads the current shell's FreeHand home, resolves the saved working directory and supplies the plugin handle required by `paseo import`. Use the same account, `FREEHAND_HOME` and Paseo host as the provider. This helper targets Paseo 0.21's handle encoding. The in-app picker lets Paseo manage that encoding.
+
+### What gets imported
+
+- The provider reads the index under `$FREEHAND_HOME/sessions` (default `~/.freehand/sessions`). It skips drafts, invalid records, symlinked session directories and missing workspaces. It uses native IDs for deduplication. A missing or busy session fails to load instead of becoming a new conversation.
+- FreeHand's ACP `session/load` supplies user messages, replies, reasoning and tool calls. The plugin restores the initial task for headless `freehand -p` sessions from `task.md`, which FreeHand 0.1.5 omits from replay. It skips task files over 1 MiB. The adapter does not recreate old image attachments in the timeline. FreeHand retains the originals.
+- The provider reports the saved model, effort, context window and available usage totals. It never writes transcript or configuration files. FreeHand itself stores ACP server names and runtime state when Paseo connects MCP servers. Keep the native session directory intact for future resumes.
+- Import is a snapshot plus a link to the session. Edits made later in another FreeHand client do not stream into Paseo. Finish the other turn and reload the agent to fetch its latest history.
+
+## Start a new chat
+
+Select **FreeHand** and choose a model and reasoning effort. **FreeHand default** leaves that choice to FreeHand. FreeHand may adjust effort to the selected model's supported levels. Model and effort are launch options for new sessions. Existing chats retain the values saved by FreeHand.
+
+The plugin uses [Paseo's ACP adapter](https://paseo.sh/docs/plugins/providers) for streaming, tool cards, images, MCP, cancellation and replay. FreeHand supports stdio and HTTP MCP servers. It handles credentials and sends prompts and results to the model service you configured.
+
+## Configuration and troubleshooting
+
+- If the daemon cannot find FreeHand, set `agents.providers.freehand.command` in the daemon's `config.json` to an array such as `["/absolute/path/to/freehand", "acp"]`. Put options before the final `acp`.
+- To change the session location, set `agents.providers.freehand.env.FREEHAND_HOME` to an absolute path. The same session directory must remain available to the launched process.
+- The model picker calls `freehand models`, which can contact the model service. If discovery fails or the launch overrides `--api-base` or `--api-key-env`, the default remains available. Set `agents.providers.freehand.env.PASEO_FREEHAND_MODELS` to comma-separated IDs to replace discovery, or an empty string for the default alone.
+- After changing daemon configuration, run `paseo reload`. Check `paseo provider models freehand --thinking` and `paseo plugin logs freehand-for-paseo`.
+- The tests use a temporary home, the real FreeHand executable and a loopback Chat Completions fixture. No account or paid model calls are required. Set `FREEHAND_BIN` to override the executable for tests.

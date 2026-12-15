@@ -1,0 +1,86 @@
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+
+// A local Chat Completions service, including a real streamed shell invocation.
+export async function fixture() {
+  const home = await mkdtemp(join(tmpdir(), "paseo-freehand-"));
+  const cwd = join(home, "project with spaces");
+  await mkdir(cwd);
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === "/v1/models") {
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ data: [{ id: "test-a" }, { id: "test-b" }] }));
+    }
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const request = JSON.parse(text);
+    requests.push(request);
+    const last = request.messages.at(-1);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    function send(delta, finish_reason = null) {
+      res.write(
+        "data: " +
+          JSON.stringify({
+            model: request.model,
+            choices: [{ index: 0, delta, finish_reason }],
+            usage: { prompt_tokens: 24, completion_tokens: 8 },
+          }) +
+          "\n\n",
+      );
+    }
+    if (last.content?.endsWith?.("wait")) {
+      send({ content: "waiting" });
+      return;
+    }
+    if (last.content?.trim?.().endsWith("run the tool")) {
+      const args = JSON.stringify({ command: "printf test-marker", description: "Test shell" });
+      send(
+        {
+          tool_calls: [
+            { index: 0, id: "call_1", type: "function", function: { name: "bash", arguments: args } },
+          ],
+        },
+        "tool_calls",
+      );
+    } else {
+      send({ content: "reply " });
+      send({ content: String(requests.length) }, "stop");
+    }
+    res.end("data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const env = {
+    HOME: home,
+    FREEHAND_HOME: home,
+    PATH: process.env.PATH,
+    TEST_KEY: "loopback-only",
+    NO_PROXY: "127.0.0.1",
+  };
+  await writeFile(
+    join(home, "config.json"),
+    JSON.stringify({
+      provider: "openai-chat",
+      model: "test-a",
+      api_base: "http://127.0.0.1:" + server.address().port + "/v1",
+      api_key_env: "TEST_KEY",
+      retry_budget_s: 0,
+      reasoning_effort: "medium",
+    }),
+  );
+  return {
+    home,
+    cwd,
+    env,
+    requests,
+    async close() {
+      server.closeAllConnections();
+      server.close();
+      await rm(home, { recursive: true, force: true });
+    },
+  };
+}

@@ -1,0 +1,24 @@
+{
+  "name": "freehand-for-paseo",
+  "private": true,
+  "version": "0.1.0",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.server.ts",
+    "server/",
+    "scripts/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "import": "node --experimental-strip-types scripts/import.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.21.3",
+    "@types/node": "^20.9.0",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  },
+  "type": "module"
+}
