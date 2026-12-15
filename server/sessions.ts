@@ -52,7 +52,7 @@ async function readJson<T>(path: string, schema: z.ZodType<T>, maxBytes?: number
 }
 
 async function originalTask(directory: string) {
-  // In -p sessions the first prompt lives in task.md, outside the ACP journal.
+  // In -p sessions the first prompt lives in task.md, outside the session journal.
   // Only show the user's part, never project context or skill instructions.
   const raw = await smallFile(join(directory, "task.md"), 1024 * 1024).catch(() => undefined);
   if (!raw) return;

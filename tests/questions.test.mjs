@@ -23,8 +23,7 @@ async function setup() {
     const events = [];
     const sessionId = "runtime-" + id;
     const agent = { id, provider: "freehand" };
-    router.open(sessionId, id, (event) => events.push(event));
-    router.connect(sessionId, request);
+    router.open(sessionId, id, (event) => events.push(event), request);
     const turn = (state) => router.observe({ type: "session.turn", sessionId, state });
     turn("started");
     return {
@@ -69,8 +68,8 @@ test("concurrent sessions isolate cards, reject stale replies and clear canceled
   const { start } = await setup();
   const received = [];
   const a = start("first", async () => assert.fail("canceled"));
-  const b = start("second", async (_, payload) => {
-    received.push(payload.text);
+  const b = start("second", async (text) => {
+    received.push(text);
     return { queued: true };
   });
   a.ask("First?");

@@ -4,9 +4,9 @@ Start a new FreeHand chat or choose **Import session** to continue a conversatio
 
 ## How it works
 
-The plugin runs on the daemon host. It opens FreeHand through the Agent Client Protocol (ACP) and adds model and effort controls to the running Python process. FreeHand saves those choices for the current session. Your defaults and other conversations stay unchanged.
+The plugin runs on the daemon host. It connects Paseo’s provider API directly to FreeHand’s Python controller. FreeHand saves those choices for the current session. Your defaults and other conversations stay unchanged.
 
-Paseo replays messages, reasoning and tool output on import. The next prompt continues the original FreeHand session. Switching to another provider starts a new native session and sends that provider recent conversation history, which can include tool output. Paseo keeps the combined timeline.
+Paseo replays messages, reasoning and tool output on import. The next prompt continues the original FreeHand session. Switching to another provider starts a new native session and sends that provider recent conversation history, which can include tool output. Paseo keeps the combined timeline. Reloading an idle agent can bring in new turns from the FreeHand CLI. If the recorded prompts differ, Paseo keeps its existing history.
 
 ## Questions during a task
 
@@ -28,6 +28,6 @@ Only one enabled plugin can register the `freehand` provider. The model picker m
 
 **FreeHand runs commands, edits files and calls tools with the daemon account’s access without asking Paseo for approval.** Use trusted projects and MCP servers. FreeHand manages credentials and sends prompts, relevant files and tool results to the configured model service.
 
-The plugin reads session metadata, messages, initial headless tasks and usage records under `FREEHAND_HOME` (default `~/.freehand`). Paseo stores the imported timeline and a reference to the session. Keep the native session on disk and finish any active turn before importing. Historical image attachments remain in FreeHand.
+The plugin reads session metadata, messages, initial headless tasks and usage records under `FREEHAND_HOME` (default `~/.freehand`). Paseo stores the imported timeline and a reference to the session. The plugin reads local Paseo history to recover message IDs for older chats. Keep the native session on disk and finish any active turn before importing. Historical image attachments remain in FreeHand.
 
 The controls depend on FreeHand’s Python internals. A FreeHand upgrade can affect compatibility. Start a new chat if the model requires a different API format.

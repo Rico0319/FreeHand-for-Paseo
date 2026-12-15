@@ -7,7 +7,8 @@ import type {
   ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
-import { bridge } from "./bridge.ts";
+import { discovery } from "./bridge.ts";
+import { native } from "./native.ts";
 
 export const mode = {
   id: "freehand",
@@ -27,8 +28,8 @@ const inventory = z.object({
 });
 
 export function cliArgs(launch: ProviderLaunch) {
-  if (launch.args.at(-1) !== "acp") throw new Error("The FreeHand command must end in acp.");
-  return launch.args.slice(0, -1);
+  // Accept provider command overrides saved by v0.3.0 and earlier.
+  return launch.args.at(-1) === "acp" ? launch.args.slice(0, -1) : launch.args;
 }
 
 // Keep the path in the shebang intact. Resolving a venv's Python symlink
@@ -63,10 +64,10 @@ export async function interpreter({ command, env }: ProviderLaunch) {
   throw new Error("Set PASEO_FREEHAND_PYTHON to the Python interpreter that imports freehand.");
 }
 
-export async function acpLaunch(launch: ProviderLaunch): Promise<ProviderLaunch> {
+export async function pythonLaunch(launch: ProviderLaunch): Promise<ProviderLaunch> {
   return {
     command: await interpreter(launch),
-    args: ["-I", "-c", bridge, ...cliArgs(launch)],
+    args: ["-I", "-c", native, ...cliArgs(launch)],
     env: { ...launch.env, PASEO_FH_MODEL: "", PASEO_FH_EFFORT: "", PASEO_FH_CATALOG: "" },
   };
 }
@@ -75,7 +76,7 @@ export async function catalog(
   runtime: ProviderLaunch,
   signal: AbortSignal,
 ): Promise<{ catalog: ProviderCatalog; choices: string }> {
-  const args = [...runtime.args, "--paseo-catalog"];
+  const args = ["-I", "-c", discovery, ...runtime.args.slice(3)];
   // Do not expose process arguments, stderr, or credentials in provider errors.
   const { stdout } = await execCommand(runtime.command, args, {
     env: runtime.env,
@@ -106,13 +107,14 @@ export async function catalog(
   };
 }
 
-export function acpConfig(
+export function sessionConfig(
   config: ProviderSessionConfig,
   resume: boolean,
   choices: string,
 ): ProviderSessionConfig {
   const { model, thinkingOption, mode: selected, ...rest } = config;
-  if (selected && selected !== mode.id) throw new Error("FreeHand only supports unattended execution.");
+  if (selected && selected !== mode.id)
+    throw new Error("FreeHand only supports unattended execution.");
   if (
     !resume &&
     thinkingOption &&
@@ -126,7 +128,8 @@ export function acpConfig(
       ...config.env,
       PASEO_FH_CATALOG: choices,
       PASEO_FH_MODEL: !resume && model && model !== "default" ? model : "",
-      PASEO_FH_EFFORT: !resume && thinkingOption && thinkingOption !== "default" ? thinkingOption : "",
+      PASEO_FH_EFFORT:
+        !resume && thinkingOption && thinkingOption !== "default" ? thinkingOption : "",
     },
   };
 }

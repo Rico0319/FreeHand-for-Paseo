@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
-import type { AcpRequest } from "@getpaseo/plugin/server/acp";
 import type {
   ProviderEvent,
   ProviderInput,
@@ -18,10 +17,11 @@ const question = z.object({
 const form = z.object({ questions: z.array(question).min(1).max(4) });
 type Form = z.infer<typeof form>;
 type Pending = Form & { id: string };
+type Answer = (text: string) => Promise<unknown>;
 type Session = {
   agentId: string;
   emit: (event: ProviderEvent) => void;
-  request?: AcpRequest;
+  request: Answer;
   running: boolean;
   pending?: Pending;
   submitting?: boolean;
@@ -39,8 +39,7 @@ function answerText(pending: Pending, response: ProviderPermissionResponse) {
   return "Answers to your questions:\n\n" + pairs.join("\n\n");
 }
 
-// A question belongs to a provider session, not to an individual ACP prompt.
-// Ordinary ACP elicitations are automatically canceled when the turn finishes.
+// A pending question belongs to its provider session and can outlive a turn.
 export class Questions {
   private sessions = new Map<string, Session>();
   private agents = new Map<string, string>();
@@ -68,7 +67,11 @@ export class Questions {
         request.capabilities.disabledTools.includes(toolName)
       )
         return;
-      return { ...request, tools: [...request.tools, tool], env: { ...request.env, PASEO_FH_ASK: "1" } };
+      return {
+        ...request,
+        tools: [...request.tools, tool],
+        env: { ...request.env, PASEO_FH_ASK: "1" },
+      };
     });
     // By this point the permission is cleared in Paseo. Submitting earlier
     // would race the host's permission response and possibly interrupt a turn.
@@ -96,14 +99,9 @@ export class Questions {
     });
   }
 
-  open(sessionId: string, agentId: string, emit: Session["emit"]) {
-    this.sessions.set(sessionId, { agentId, emit, running: false });
+  open(sessionId: string, agentId: string, emit: Session["emit"], request: Answer) {
+    this.sessions.set(sessionId, { agentId, emit, request, running: false });
     this.agents.set(agentId, sessionId);
-  }
-
-  connect(sessionId: string, request: AcpRequest) {
-    const session = this.sessions.get(sessionId);
-    if (session) session.request = request;
   }
 
   close(sessionId: string) {
@@ -123,13 +121,17 @@ export class Questions {
     if ((event.state === "failed" || event.state === "canceled") && session.pending) {
       const permissionId = session.pending.id;
       session.pending = undefined;
-      session.emit({ type: "session.permission_resolved", sessionId: event.sessionId, permissionId });
+      session.emit({
+        type: "session.permission_resolved",
+        sessionId: event.sessionId,
+        permissionId,
+      });
     }
   }
 
   private ask(sessionId: string, input: Form) {
     const session = this.sessions.get(sessionId);
-    if (!session?.running || !session.request) throw new Error("Ask during a running FreeHand turn.");
+    if (!session?.running) throw new Error("Ask during a running FreeHand turn.");
     if (session.pending || session.followUp)
       return { isError: true, text: "A question is already pending. Continue independent work." };
     const id = questionPrefix + randomUUID();
@@ -169,8 +171,8 @@ export class Questions {
       session.submitting = true;
       let queued = false;
       try {
-        if (session.running && session.request) {
-          const reply = await session.request("_freehand/answer", { text });
+        if (session.running) {
+          const reply = await session.request(text);
           queued = z.object({ queued: z.boolean() }).parse(reply).queued;
         }
       } finally {

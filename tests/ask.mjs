@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { withDaemon } from "./daemon.mjs";
 
 const ask = `freehand mcp call paseo ask_user_question '{"questions":[{"title":"选择格式？","options":["PDF","Markdown"]},{"title":"附注？"}]}'`;
-const permission = { behavior: "allow", updatedInput: { answers: { 0: "Markdown", 1: "保留原图" } } };
+const permission = {
+  behavior: "allow",
+  updatedInput: { answers: { 0: "Markdown", 1: "保留原图" } },
+};
 const answer = "Answers to your questions:\n\n选择格式？\nMarkdown\n\n附注？\n保留原图";
 
 async function until(fn) {
@@ -52,6 +55,7 @@ test("keep working with a question open and steer the current turn once", async 
       const { items } = JSON.parse(await paseo("logs", id, "--json"));
       assert.equal(items.filter((i) => i.type === "user_message" && i.text === answer).length, 1);
       assert.equal((await client.fetchAgent(id)).agent.pendingPermissions.length, 0);
+      assert.ok(!(await client.refreshAgent(id)).historyDiverged);
     },
     (r) => {
       const last = r.messages.at(-1).content;
@@ -94,6 +98,7 @@ test("keep the question after completion, start one follow-up on answer and none
       assert.notEqual(second.id, q.id);
       await client.respondToPermissionAndWait(id, second.id, { behavior: "deny" }, 5000);
       assert.equal((await client.fetchAgent(id)).agent.pendingPermissions.length, 0);
+      assert.ok(!(await client.refreshAgent(id)).historyDiverged);
       assert.equal(requests.length, 6);
     },
     (r) => (r.messages.at(-1).content?.trim().endsWith("ask now") ? ask : undefined),

@@ -1,7 +1,7 @@
 {
   "name": "freehand-for-paseo",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -16,7 +16,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "import": "node --experimental-strip-types scripts/import.mjs",
     "test:switch": "node --test tests/provider-switch.mjs",
-    "test:ask": "node --test tests/ask.mjs"
+    "test:ask": "node --test tests/ask.mjs",
+    "test:history": "node --test tests/history.mjs"
   },
   "devDependencies": {
     "@getpaseo/client": "0.21.3",

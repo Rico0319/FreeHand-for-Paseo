@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { installation } from "./installation.ts";
-import { runAcpProvider } from "@getpaseo/plugin/server/acp";
 import {
   negotiateProviderCapabilities,
+  PROVIDER_PROTOCOL_VERSION,
+  ProviderEventSchema,
   requireProviderCapabilities,
   type ProviderConnection,
   type ProviderEvent,
@@ -10,74 +11,74 @@ import {
   type ProviderLaunch,
   type ProviderRegistration,
 } from "@getpaseo/plugin/server/provider";
-import { acpConfig, acpLaunch, catalog, mode } from "./catalog.ts";
-import { freehandHome, listSessions, persistence, replayTask, sessionUsage } from "./sessions.ts";
+import { z } from "zod";
+import { sessionConfig, pythonLaunch, catalog, mode } from "./catalog.ts";
+import { startController } from "./direct.ts";
+import { LegacyHistory, normalizePrompt, PromptHistory } from "./history.ts";
+import { installation } from "./installation.ts";
 import { Questions, questionPrefix } from "./questions.ts";
+import {
+  freehandHome,
+  listSessions,
+  nativeId,
+  persistence,
+  replayTask,
+  sessionUsage,
+} from "./sessions.ts";
 
-const docs = "https://github.com/microsoft/FreeHand";
-export function createProvider(questions = new Questions()): ProviderRegistration {
-  const acp = runAcpProvider({
+export function createProvider(
+  questions = new Questions(),
+  history = new LegacyHistory(),
+): ProviderRegistration {
+  return {
     id: "freehand",
     label: "FreeHand",
     icon: "server/icon.svg",
     description: "Microsoft FreeHand. Runs tools without approval prompts.",
-    command: ["freehand", "acp"],
-    transformers: [
-      {
-        async configure(change, context) {
-          if (change.target === "mode" && change.value === mode.id) {
-            questions.connect(context.sessionId, context.request);
-            return "handled";
-          }
-          if (
-            change.target === "thinking" &&
-            (change.value === null || change.value === "default") &&
-            !context.catalog().thinkingOptions?.length
-          )
-            return "handled";
-          if ((change.target === "model" || change.target === "thinking") && change.value === null) {
-            await context.apply({ ...change, value: "default" });
-            return "handled";
-          }
-          return "pass";
-        },
-      },
-    ],
-  });
-
-  return {
-    ...acp,
-    docsUrl: docs + "/blob/main/docs/acp.md",
+    command: ["freehand"],
+    launchWrap: true,
+    catalogRefresh: "on_demand",
+    async getCatalogCacheKey({ launch }) {
+      if (!launch) return;
+      const env = Object.entries(launch.env).sort(([a], [b]) => a.localeCompare(b));
+      return createHash("sha256")
+        .update(JSON.stringify([launch.command, launch.args, env]))
+        .digest("hex");
+    },
+    docsUrl: "https://github.com/microsoft/FreeHand",
     installation,
     async connect(request) {
-      const { launch } = request;
-      if (!launch) throw new Error("Paseo did not resolve the FreeHand command.");
-      const runtime = await acpLaunch(launch);
-      const connection = await acp.connect({ ...request, launch: runtime });
-      return adapt(connection, runtime, request.capabilities, questions);
+      if (!request.launch) throw new Error("Paseo did not resolve the FreeHand command.");
+      if (!request.versions.includes(PROVIDER_PROTOCOL_VERSION))
+        throw new Error("Incompatible Paseo provider protocol.");
+      return connect(await pythonLaunch(request.launch), request.capabilities, questions, history);
     },
   };
 }
 
 type Lookup = Extract<ProviderInput, { type: "catalog" | "sessions" }>;
+type Open = Extract<ProviderInput, { type: "session.open" }>;
+const opened = z.object({ sid: nativeId, config: z.unknown() });
 
-function adapt(
-  acp: ProviderConnection,
+function connect(
   launch: ProviderLaunch,
   offered: readonly string[],
   questions: Questions,
+  legacy: LegacyHistory,
 ): ProviderConnection {
-  // FreeHand implements session/load but omits session/list. Supply the local
-  // index and use the same persistence format the adapter emits on open.
-  const capabilities: readonly string[] = negotiateProviderCapabilities(offered, [
-    ...acp.capabilities.filter((c) => c !== "prompt.command"),
+  const capabilities = negotiateProviderCapabilities(offered, [
+    "prompt.message",
+    "prompt.image",
+    "session.persistence",
     "session.list",
+    "session.configure",
+    "session.launch_wrap",
+    "permission",
+    "request.cancel",
   ]);
   const listeners = new Set<(event: ProviderEvent) => void>();
   const pending = new Map<string, AbortController>();
-  const opened = new Map<string, string>();
-  const opening = new Map<string, { home: string; sessionId: string }>();
-  const tasks = new Map<string, string>();
+  const sessions = new Map<string, ReturnType<typeof startController>>();
   let closed = false;
   let choices = "";
 
@@ -89,66 +90,142 @@ function adapt(
       choices = result.choices;
       return { type, requestId, catalog: result.catalog };
     }
-    return { type, requestId, sessions: await listSessions(freehandHome(launch.env), input, signal) };
+    return {
+      type,
+      requestId,
+      sessions: await listSessions(freehandHome(launch.env), input, signal),
+    };
   }
 
   function emit(event: ProviderEvent) {
     if (!closed) for (const listener of listeners) listener(event);
   }
 
-  const unsubscribe = acp.onEvent((event) => {
-    questions.observe(event);
-    if (event.type === "request.failed") {
-      const session = opening.get(event.requestId);
-      if (session) {
-        tasks.delete(session.sessionId);
-        questions.close(session.sessionId);
-      }
-      opening.delete(event.requestId);
+  function configEvent(sessionId: string, value: unknown) {
+    const event = ProviderEventSchema.parse({ type: "session.config", sessionId, config: value });
+    if (event.type !== "session.config") throw new Error("Invalid FreeHand settings.");
+    return { ...event, config: { ...event.config, mode: mode.id, modes: [mode] } };
+  }
+
+  async function open(input: Open) {
+    const { sessionId, requestId } = input;
+    const handle = persistence.safeParse(input.persistence);
+    if (input.persistence && !handle.success) throw new Error("Invalid FreeHand session ID.");
+    let sid = handle.data?.data.sessionId;
+    const config = sessionConfig(input.config, !!sid, choices);
+    const home = freehandHome({ ...launch.env, ...config.env });
+    const history = new PromptHistory(legacy.take(config.env));
+    const { PASEO_FH_REPLAY, ...env } = config.env;
+    const agentId = env.PASEO_AGENT_ID;
+    const ask = agentId && env.PASEO_FH_ASK === "1" && capabilities.includes("permission");
+    config.env = { ...env, PASEO_FH_ASK: ask ? "1" : "" };
+    let task =
+      sid && input.history === "replay"
+        ? await replayTask(home, sid, config.cwd).catch(() => undefined)
+        : undefined;
+    let ready = false;
+
+    function sendTask() {
+      if (!task) return;
+      emit({
+        type: "timeline.item",
+        sessionId,
+        item: { id: "freehand:task", type: "user_message", text: task },
+      });
+      task = undefined;
     }
-    if (event.type === "timeline.item" || event.type === "session.opened") {
-      const task = tasks.get(event.sessionId);
-      tasks.delete(event.sessionId);
-      if (
-        task &&
-        !(
-          event.type === "timeline.item" &&
-          event.item.type === "user_message" &&
-          event.item.text === task
-        )
-      ) {
+    function usage() {
+      const usage = sid && sessionUsage(join(home, "sessions", sid));
+      if (usage) emit({ type: "session.usage", sessionId, usage });
+    }
+    function forward(event: ProviderEvent) {
+      questions.observe(event);
+      if (event.type === "timeline.item") {
+        if (event.item.type === "user_message" && sid) {
+          if (task === event.item.text) task = undefined;
+          event = { ...event, item: history.identify(event.item, sid) };
+        }
+        // A silent resume still counts prior user records for the next live ID.
+        if (!ready && input.history === "skip") return;
+        sendTask();
+      }
+      if (event.type === "session.turn" && event.state !== "started") usage();
+      emit(event);
+    }
+
+    if (closed || sessions.has(sessionId)) throw new Error("FreeHand session unavailable.");
+    const controller = startController(launch, config, sessionId, forward, () => {
+      if (sessions.get(sessionId) !== controller) return;
+      sessions.delete(sessionId);
+      questions.close(sessionId);
+      if (ready)
         emit({
-          type: "timeline.item",
-          sessionId: event.sessionId,
-          item: { id: "freehand:task", type: "user_message", text: task },
+          type: "session.runtime_failed",
+          sessionId,
+          error: { message: "FreeHand process disconnected." },
         });
+    });
+    sessions.set(sessionId, controller);
+    try {
+      const result = opened.parse(
+        await controller.request("open", { sid, servers: config.mcpServers }),
+      );
+      if (sid && sid !== result.sid) throw new Error("FreeHand loaded another session.");
+      sid = result.sid;
+      const initial = configEvent(sessionId, result.config);
+      if (ask) {
+        questions.open(sessionId, agentId, forward, (text) =>
+          controller.request("answer", { text }),
+        );
       }
+      sendTask();
+      history.ready();
+      emit({
+        type: "session.opened",
+        requestId,
+        sessionId,
+        restoration: "core",
+        cwd: config.cwd,
+        persistence: { version: 1, data: { sessionId: sid } },
+        capabilities,
+      });
+      emit(initial);
+      usage();
+      ready = true;
+      emit({ type: "session.ready", sessionId, requestId });
+    } catch (error) {
+      sessions.delete(sessionId);
+      questions.close(sessionId);
+      await controller.close();
+      throw error;
     }
-    if (event.type === "session.opened") {
-      const home = opening.get(event.requestId!)?.home;
-      opening.delete(event.requestId!);
-      const handle = persistence.safeParse(event.persistence);
-      if (home && handle.success) {
-        opened.set(event.sessionId, join(home, "sessions", handle.data.data.sessionId));
-      }
-      emit({ ...event, capabilities: event.capabilities.filter((c) => capabilities.includes(c)) });
-      return;
-    }
-    if (event.type === "session.config") {
-      emit({ ...event, config: { ...event.config, mode: mode.id, modes: [mode] } });
-      return;
-    }
-    if (event.type === "session.ready" || (event.type === "session.turn" && event.state !== "started")) {
-      const directory = opened.get(event.sessionId);
-      const usage = directory && sessionUsage(directory);
-      if (usage) emit({ type: "session.usage", sessionId: event.sessionId, usage });
-    }
-    if (event.type === "session.closed") opened.delete(event.sessionId);
-    emit(event);
-  });
+  }
+
+  async function dispatch(input: Extract<ProviderInput, { sessionId: string }>) {
+    if (input.type === "session.open") return open(input);
+    const { sessionId } = input;
+    const controller = sessions.get(sessionId);
+    if (!controller) throw new Error("Unknown FreeHand session.");
+    if (input.type === "session.prompt") {
+      await controller.request("prompt", normalizePrompt(input.prompt));
+    } else if (input.type === "session.close") {
+      sessions.delete(sessionId);
+      questions.close(sessionId);
+      await controller.close();
+      emit({ type: "session.closed", sessionId });
+      emit({ type: "request.completed", requestId: input.requestId });
+    } else if (input.type === "session.configure" || input.type === "session.interrupt") {
+      if (input.type === "session.configure") {
+        emit(
+          configEvent(sessionId, await controller.request("configure", { changes: input.changes })),
+        );
+      } else await controller.request("interrupt");
+      emit({ type: "request.completed", requestId: input.requestId });
+    } else throw new Error("Unsupported FreeHand request.");
+  }
 
   return {
-    version: acp.version,
+    version: PROVIDER_PROTOCOL_VERSION,
     capabilities,
     onEvent(listener) {
       listeners.add(listener);
@@ -183,50 +260,32 @@ function adapt(
       }
       if (input.type === "session.permission" && input.permissionId.startsWith(questionPrefix))
         return questions.respond(input);
-      if (input.type !== "session.open") return acp.send(input);
-      // A malformed import must never silently create a different session.
-      if (input.persistence && !persistence.safeParse(input.persistence).success) {
-        emit({
-          type: "request.failed",
-          requestId: input.requestId,
-          error: { message: "Invalid FreeHand session ID." },
-        });
-        return;
-      }
-      const config = acpConfig(input.config, !!input.persistence, choices);
-      const home = freehandHome({ ...launch.env, ...config.env });
-      if (input.persistence && input.history === "replay") {
-        const id = persistence.parse(input.persistence).data.sessionId;
-        const task = await replayTask(home, id, config.cwd).catch(() => undefined);
-        if (task) tasks.set(input.sessionId, task);
-      }
-      const agentId = config.env.PASEO_AGENT_ID;
-      if (agentId && config.env.PASEO_FH_ASK === "1" && capabilities.includes("permission")) {
-        questions.open(input.sessionId, agentId, emit);
-        // Applying the fixed mode once gives the transformer the ACP request
-        // function bound to this exact session, also on imports and resumes.
-        config.mode = mode.id;
-      } else {
-        config.env = { ...config.env, PASEO_FH_ASK: "" };
-      }
-      opening.set(input.requestId, { home, sessionId: input.sessionId });
-      try {
-        await acp.send({ ...input, config });
-      } catch (error) {
-        opening.delete(input.requestId);
-        tasks.delete(input.sessionId);
-        questions.close(input.sessionId);
-        throw error;
-      }
+      if (!("sessionId" in input)) throw new Error("Missing FreeHand session.");
+      void dispatch(input).catch((cause) => {
+        const error = {
+          message:
+            cause instanceof Error && !(cause instanceof z.ZodError)
+              ? cause.message
+              : "Invalid FreeHand response.",
+        };
+        if (input.type === "session.prompt")
+          emit({
+            type: "session.prompt_result",
+            sessionId: input.sessionId,
+            clientMessageId: input.prompt.clientMessageId,
+            result: { type: "failed", error },
+          });
+        else if ("requestId" in input)
+          emit({ type: "request.failed", requestId: input.requestId, error });
+      });
     },
     async close() {
       closed = true;
       for (const request of pending.values()) request.abort();
-      for (const id of opened.keys()) questions.close(id);
-      for (const { sessionId } of opening.values()) questions.close(sessionId);
-      unsubscribe();
+      for (const id of sessions.keys()) questions.close(id);
       listeners.clear();
-      await acp.close();
+      await Promise.all([...sessions.values()].map((controller) => controller.close()));
+      sessions.clear();
     },
   };
 }

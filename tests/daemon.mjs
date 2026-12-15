@@ -106,7 +106,8 @@ supports_websockets = false
       clientId: crypto.randomUUID(),
       clientType: "cli",
       reconnect: { enabled: false },
-      localCredential: async () => (await readFile(join(paseoHome, "local-credential"), "utf8")).trim(),
+      localCredential: async () =>
+        (await readFile(join(paseoHome, "local-credential"), "utf8")).trim(),
     });
     await client.connect();
     const {
@@ -117,7 +118,7 @@ supports_websockets = false
       providerHandleId: entry.providerHandleId,
       cwd,
     });
-    return await check({ id, client, paseo, ...f });
+    return await check({ id, client, paseo, run, ...f });
   } catch (error) {
     if (started) console.error((await paseo("plugin", "logs", "freehand-for-paseo")).slice(-1100));
     throw error;

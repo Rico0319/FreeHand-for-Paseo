@@ -13,7 +13,7 @@ Use Paseo 0.21.3 or later on Linux or macOS. Tested on Linux with FreeHand 0.1.5
 Enable trusted plugins in Paseo. If you already use another FreeHand plugin, disable it before enabling this one. Both would claim the same provider ID, `freehand`.
 
 ```sh
-freehand acp --help
+freehand --version
 paseo plugin install git:Rico0319/FreeHand-for-Paseo
 paseo plugin ls freehand-for-paseo
 paseo provider diagnostic freehand
@@ -51,9 +51,10 @@ Replace `SESSION_ID` with the ID. The helper reads the current shell's FreeHand 
 ### What gets imported
 
 - The provider reads the index under `$FREEHAND_HOME/sessions` (default `~/.freehand/sessions`). It skips drafts, invalid records, symlinked session directories and missing workspaces. It uses native IDs for deduplication. A missing or busy session fails to load instead of becoming a new conversation.
-- FreeHand's ACP `session/load` supplies user messages, replies, reasoning and tool calls. The plugin restores the initial task for headless `freehand -p` sessions from `task.md`, which FreeHand 0.1.5 omits from replay. It skips task files over 1 MiB. The adapter does not recreate old image attachments in the timeline. FreeHand retains the originals.
-- The provider reports the saved model, effort, context window and available usage totals. FreeHand stores ACP server names and runtime state when Paseo connects MCP servers. Keep the native session directory intact for future resumes.
-- Import is a snapshot plus a link to the session. Edits made later in another FreeHand client do not stream into Paseo. Finish the other turn and reload the agent to fetch its latest history.
+- FreeHand’s native history supplies user messages, replies, reasoning and tool calls. The plugin restores the initial task for headless `freehand -p` sessions from `task.md`, which FreeHand 0.1.5 omits from replay. It skips task files over 1 MiB. The adapter does not recreate old image attachments in the timeline. FreeHand retains the originals.
+- The provider reports the saved model, effort, context window and available usage totals. FreeHand stores MCP server names and runtime state when Paseo connects tools. Keep the native session directory intact for future resumes.
+- Import is a snapshot plus a link to the session. Edits made later in another FreeHand client do not stream into Paseo. Finish active turns in both clients before reloading the agent. Reload can stop a running turn.
+- On reload, Paseo checks the recorded prompts before appending new turns. The plugin derives stable message IDs from the native session and prompt order. For chats from version 0.3.0 or earlier, it reads the active segment of the local Paseo timeline through the SDK and matches old identifiers by text. It keeps only IDs and hashes in memory during replay. No separate transcript or migration command is needed. If the histories really differ, Paseo keeps its existing timeline and warns you.
 
 ## Change the model or thinking effort
 
@@ -61,7 +62,7 @@ In a new, imported or resumed FreeHand chat, wait for the current turn to finish
 
 FreeHand reports the effort levels available for each model and adjusts the current effort when a model changes. Models with no configurable levels have no thinking picker. **FreeHand default** uses the connection's configured defaults. Changes persist in the individual session's `config.json`. Other chats and global defaults stay unchanged.
 
-The plugin launches FreeHand's Python interpreter in isolated mode and extends its ACP server in memory. The bridge adds `session/set_config_option`, calls FreeHand's controller under the session lock and suppresses its global preference write. No installed FreeHand files change. This uses internal APIs from FreeHand 0.1.5. Re-run the tests after FreeHand upgrades. A gateway model that needs a different wire format requires a new FreeHand session to avoid rewriting the transcript.
+The plugin uses [Paseo’s direct provider API](https://paseo.sh/docs/plugins/providers) and starts an isolated Python process for each session. It calls FreeHand’s native `Controller` under the session lock and suppresses the global preference write for model and effort changes. No installed FreeHand files change. This uses internal APIs from FreeHand 0.1.5. Re-run the tests after FreeHand upgrades. A gateway model that needs a different wire format requires a new FreeHand session to avoid rewriting the transcript.
 
 ## Ask the user without pausing work
 
@@ -91,11 +92,11 @@ For multiple selections, add `"multiSelect": true` to a question. Each question 
 
 Select another provider in the same Paseo composer, choose its model, and send a message. To return, select FreeHand and send the next message. Paseo keeps one agent ID, records the switches on the timeline and opens a new native session at each switch. The destination receives a bounded summary of recent conversation history, which may include tool output. Only switch to a provider you trust with that context. Returning to FreeHand starts a new native session with this handoff. The earlier FreeHand session remains on disk.
 
-The plugin uses [Paseo's ACP adapter](https://paseo.sh/docs/plugins/providers) for streaming, tool cards, images, MCP, cancellation and replay. FreeHand supports stdio and HTTP MCP servers. It handles credentials and sends prompts and results to the model service you configured.
+FreeHand’s controller handles streaming, tool events, images and cancellation. The plugin uses FreeHand’s session MCP broker for stdio and HTTP servers. The broker lives in the `acp_mcp` module and handles MCP connections for the CLI. The agent runs without the ACP server or protocol. It handles credentials and sends prompts and results to the model service you configured.
 
 ## Configuration and troubleshooting
 
-- If the daemon cannot find FreeHand, set `agents.providers.freehand.command` in the daemon's `config.json` to an array such as `["/absolute/path/to/freehand", "acp"]`. Put options before the final `acp`. The plugin reads the Python path from the executable’s shebang. For other launchers, set `agents.providers.freehand.env.PASEO_FREEHAND_PYTHON` to the absolute path of the environment’s Python executable. Check that it can run `python -I -c "import freehand"` using that path.
+- If the daemon cannot find FreeHand, set `agents.providers.freehand.command` in the daemon's `config.json` to an array such as `["/absolute/path/to/freehand"]`. A trailing `acp` in an older configuration is ignored. The plugin reads the Python path from the executable’s shebang. For other launchers, set `agents.providers.freehand.env.PASEO_FREEHAND_PYTHON` to the absolute path of the environment’s Python executable. Check that it can run `python -I -c "import freehand"` using that path.
 - To change the session location, set `agents.providers.freehand.env.FREEHAND_HOME` to an absolute path. The same session directory must remain available to the launched process.
 - The model picker uses FreeHand's connection model list and can contact its model service. If discovery fails or the launch overrides `--api-base` or `--api-key-env`, the default remains available. Set `agents.providers.freehand.env.PASEO_FREEHAND_MODELS` to comma-separated IDs to replace discovery, or an empty string for the default alone.
 - After changing daemon configuration, run `paseo reload`. Check `paseo provider models freehand --thinking` and `paseo plugin logs freehand-for-paseo`.
@@ -109,6 +110,7 @@ npm ci --ignore-scripts
 npm run typecheck
 npm test
 npm run test:ask
+npm run test:history
 npm run test:switch
 ```
 
@@ -119,6 +121,8 @@ For a local installation, run `paseo plugin install "$PWD"` instead of the Git i
 `npm test` runs the index and provider tests with a temporary home, the real FreeHand executable and a loopback model fixture. Set `FREEHAND_BIN` to override the executable. Installer tests use Python 3 with the standard `venv` module and stubbed release responses.
 
 `npm run test:ask` uses a temporary Paseo daemon and a local model fixture to check asynchronous questions, mid-turn answers, follow-ups and dismissal. It requires `paseo` and `freehand` on PATH.
+
+`npm run test:history` checks repeated messages, a follow-up from the FreeHand CLI and a conflicting history in an isolated daemon. It checks the actual history sync result and the visible timeline.
 
 `npm run test:switch` requires the `paseo`, `freehand`, `pi` and `codex` CLIs on PATH. It starts a disposable local daemon, imports a CLI session and verifies FreeHand → Pi → FreeHand → Codex → FreeHand. It checks actual requests to the local model endpoints, the timeline after reload and the import picker. All tests run without paid model calls.
 

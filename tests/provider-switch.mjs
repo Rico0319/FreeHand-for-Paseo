@@ -8,6 +8,7 @@ test("FreeHand → Pi → FreeHand → Codex → FreeHand keeps one Paseo conver
     await client.setAgentThinkingOption(id, "low");
     await paseo("send", id, "first FreeHand turn");
     assert.equal(requests.at(-1).reasoning_effort, "low");
+    assert.ok(!(await client.refreshAgent(id)).historyDiverged);
     let prior = "first FreeHand turn";
     const targets = [
       { provider: "pi", model: "localfixture/pi-fixture" },
@@ -31,7 +32,7 @@ test("FreeHand → Pi → FreeHand → Codex → FreeHand keeps one Paseo conver
       }
       prior = text;
     }
-    await paseo("agent", "reload", id);
+    assert.ok(!(await client.refreshAgent(id)).historyDiverged);
     const { items } = JSON.parse(await paseo("logs", id, "--json"));
     assert.deepEqual(
       items.filter((i) => i.type === "provider_switch").map((i) => i.toProvider),
