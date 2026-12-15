@@ -1,7 +1,9 @@
 {
   "id": "freehand-for-paseo",
   "name": "FreeHand for Paseo",
-  "icon": "server/icon.png",
-  "description": "Start FreeHand agents and import existing FreeHand conversations with their native history.",
-  "requirements": { "paseo": ">=0.21.3" }
+  "icon": "assets/icon.png",
+  "description": "Start or import FreeHand sessions in Paseo and change models or reasoning effort between prompts.",
+  "requirements": {
+    "paseo": ">=0.21.3"
+  }
 }

@@ -1,27 +1,25 @@
+<p align="center"><img src="assets/icon.png" alt="FreeHand" width="88" height="88"></p>
+
 # FreeHand for Paseo
 
-A server-side Paseo provider for [Microsoft FreeHand](https://github.com/microsoft/FreeHand). Start or import a FreeHand conversation, change the model and reasoning effort between prompts, or switch between FreeHand and another provider in one Paseo chat.
+Continue a [Microsoft FreeHand](https://github.com/microsoft/FreeHand) conversation in [Paseo](https://paseo.sh), or start one from the composer. Change the model or reasoning effort between turns while keeping the same FreeHand session. This is an independent community provider.
+
+> **Unattended execution.** FreeHand 0.1.5 can run commands, edit files and call MCP tools with the daemon account’s access without a Paseo approval prompt. Use trusted projects and servers. The model service receives prompts and tool results.
 
 ## Install on the daemon host
 
-Tested with Paseo 0.21.3 and FreeHand 0.1.5 on Linux. Install the Python CLI in an isolated environment such as uv or pipx. The plugin uses the SDK and Zod supplied by Paseo. The tests and optional import helper use Node.js 22.18+ and the dependencies in the lockfile.
+Use Paseo 0.21.3 or later on Linux or macOS. Tested on Linux with FreeHand 0.1.5. Install the [FreeHand CLI](https://github.com/microsoft/FreeHand#install) in a Python environment such as uv or pipx. Configure a model connection or run `freehand login` as the daemon user.
 
-1. Verify that `freehand acp --help` works and FreeHand is configured under the daemon account. Use `freehand login` if needed.
-2. Enable trusted plugins in Paseo. Only one installed provider can use the ID `freehand`.
-3. From this project directory, run the following commands.
+Enable trusted plugins in Paseo. If you already use another FreeHand plugin, disable it before enabling this one. Both would claim the same provider ID, `freehand`.
 
 ```sh
-npm ci
-npm run typecheck
-npm test
-paseo plugin install "$PWD"
+freehand acp --help
+paseo plugin install git:Rico0319/FreeHand-for-Paseo
 paseo plugin ls freehand-for-paseo
 paseo provider diagnostic freehand
 ```
 
-Paseo loads the local directory in place. Keep it at the same path. After edits, run `npm run typecheck && paseo plugin reload freehand-for-paseo`.
-
-**FreeHand runs unattended.** Commands, file changes and MCP tools run with the daemon account's access. FreeHand 0.1.5 does not send permission requests to Paseo. Only open trusted projects and sessions. A plugin runs unsandboxed.
+Select **FreeHand** in the composer. Paseo supplies the runtime libraries and compiles the TypeScript entry. No package install or build step runs on the host.
 
 ## Continue a conversation
 
@@ -29,7 +27,7 @@ Paseo loads the local directory in place. Keep it at the same path. After edits,
 2. Choose **Import session** in Paseo. Search by session title or FreeHand ID. A workspace picker only shows chats for that working directory. Use the original folder or the host-wide picker.
 3. Select the FreeHand entry. Paseo loads the conversation and stores its timeline. Sending a message continues the same FreeHand session. Paseo excludes already imported entries from future results.
 
-From the daemon host, you can also pass a full ID or unique prefix from `freehand sessions --all` to the helper in this checkout.
+From a [development checkout](#development) on the daemon host, you can also pass a full ID or unique prefix from `freehand sessions --all` to the helper in this checkout.
 
 ```sh
 freehand sessions --all
@@ -66,8 +64,25 @@ The plugin uses [Paseo's ACP adapter](https://paseo.sh/docs/plugins/providers) f
 - The model picker uses FreeHand's connection model list and can contact its model service. If discovery fails or the launch overrides `--api-base` or `--api-key-env`, the default remains available. Set `agents.providers.freehand.env.PASEO_FREEHAND_MODELS` to comma-separated IDs to replace discovery, or an empty string for the default alone.
 - After changing daemon configuration, run `paseo reload`. Check `paseo provider models freehand --thinking` and `paseo plugin logs freehand-for-paseo`.
 
-## Tests
+## Development
+
+Use Node.js 22.18 or later for the tests and import helper. From a clone, install the development dependencies and run the checks.
+
+```sh
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+npm run test:switch
+```
+
+For a local installation, run `paseo plugin install "$PWD"` instead of the Git installation command above. Keep the checkout at the same path. After edits, run `npm run typecheck && paseo plugin reload freehand-for-paseo`.
+
+### Tests
 
 `npm test` runs the index and provider tests with a temporary home, the real FreeHand executable and a loopback model fixture. Set `FREEHAND_BIN` to override the executable.
 
 `npm run test:switch` requires the `paseo`, `freehand`, `pi` and `codex` CLIs on PATH. It starts a disposable local daemon, imports a CLI session and verifies FreeHand → Pi → FreeHand → Codex → FreeHand. It checks actual requests to the local model endpoints, the timeline after reload and the import picker. Neither test command requires a paid model call.
+
+## License and attribution
+
+The plugin code is available under the [MIT License](LICENSE). The [FreeHand artwork](THIRD_PARTY_NOTICES.md) comes from Microsoft’s FreeHand project.

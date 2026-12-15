@@ -1,13 +1,15 @@
 {
   "name": "freehand-for-paseo",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
     "index.server.ts",
     "server/",
-    "scripts/"
+    "scripts/",
+    "assets/",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -22,5 +24,16 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "type": "module"
+  "type": "module",
+  "description": "Start or import FreeHand sessions in Paseo and change models or reasoning effort between prompts.",
+  "author": "Rico0319",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rico0319/FreeHand-for-Paseo.git"
+  },
+  "homepage": "https://github.com/Rico0319/FreeHand-for-Paseo#readme",
+  "bugs": {
+    "url": "https://github.com/Rico0319/FreeHand-for-Paseo/issues"
+  }
 }
