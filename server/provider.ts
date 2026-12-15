@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { execCommand } from "@getpaseo/plugin/server";
+import { installation } from "./installation.ts";
 import { runAcpProvider } from "@getpaseo/plugin/server/acp";
 import {
   negotiateProviderCapabilities,
@@ -10,7 +10,7 @@ import {
   type ProviderLaunch,
   type ProviderRegistration,
 } from "@getpaseo/plugin/server/provider";
-import { acpConfig, acpLaunch, catalog, cliArgs, mode } from "./catalog.ts";
+import { acpConfig, acpLaunch, catalog, mode } from "./catalog.ts";
 import { freehandHome, listSessions, persistence, replayTask, sessionUsage } from "./sessions.ts";
 
 const docs = "https://github.com/microsoft/FreeHand";
@@ -44,19 +44,7 @@ export function createProvider(): ProviderRegistration {
   return {
     ...acp,
     docsUrl: docs + "/blob/main/docs/acp.md",
-    installation: {
-      installUrl: docs,
-      updateUrl: docs,
-      async inspect({ launch, signal }) {
-        if (!launch?.resolved) return { status: "not_installed" };
-        const { stdout } = await execCommand(launch.command, [...cliArgs(launch), "--version"], {
-          env: launch.env,
-          signal,
-          timeout: 5000,
-        });
-        return { status: "installed", version: stdout.trim().replace(/^freehand\s+/i, "") };
-      },
-    },
+    installation,
     async connect(request) {
       const { launch } = request;
       if (!launch) throw new Error("Paseo did not resolve the FreeHand command.");

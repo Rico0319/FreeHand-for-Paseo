@@ -33,7 +33,7 @@ export function cliArgs(launch: ProviderLaunch) {
 
 // Keep the path in the shebang intact. Resolving a venv's Python symlink
 // would silently select the system interpreter and lose FreeHand's modules.
-async function interpreter({ command, env }: ProviderLaunch) {
+export async function interpreter({ command, env }: ProviderLaunch) {
   if (env.PASEO_FREEHAND_PYTHON) {
     if (!isAbsolute(env.PASEO_FREEHAND_PYTHON))
       throw new Error("Use an absolute PASEO_FREEHAND_PYTHON path.");

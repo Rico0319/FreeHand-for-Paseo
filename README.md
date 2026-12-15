@@ -21,6 +21,18 @@ paseo provider diagnostic freehand
 
 Select **FreeHand** in the composer. Paseo supplies the runtime libraries and compiles the TypeScript entry. No package install or build step runs on the host.
 
+## Update the FreeHand CLI
+
+Open **Settings → Providers → FreeHand → Installation**. Paseo shows the installed version and checks for updates. Use **Refresh** to bypass the cached result. For installations tracking Microsoft’s Git main branch, the plugin compares commit IDs, so a change can appear even when the version number stays the same. For stable package installs, it compares the installed version with the latest release on PyPI.
+
+Select **Update** to download and install the CLI on the daemon host. The plugin checks again, runs the installer only when an update is available, streams its output to Paseo and verifies the resulting version or revision. New agents use the updated CLI. Finish any active work before updating and reload existing agents when you want them to use the new version.
+
+- For uv tool and pipx installs, the plugin invokes `freehand update`. Keep the original installer on the daemon’s PATH.
+- For ordinary pip installs from PyPI, the plugin runs the environment’s Python with `-I -m pip install --upgrade freehand-ai` to stay on PyPI. For pip installs of Microsoft’s Git main branch, it uses `freehand update`.
+- For a source checkout, pinned Git revision, fork or unrecognized installer, use your original installation method. Private package indexes and version pins may prevent an upgrade. If the network check fails, Paseo reports the failure and leaves the installation untouched.
+
+This action updates the **FreeHand CLI**. Update the Paseo plugin separately under **Settings → Plugins**. The plugin does not install missing software automatically.
+
 ## Continue a conversation
 
 1. Finish any running turn in the original FreeHand client.
@@ -79,7 +91,7 @@ For a local installation, run `paseo plugin install "$PWD"` instead of the Git i
 
 ### Tests
 
-`npm test` runs the index and provider tests with a temporary home, the real FreeHand executable and a loopback model fixture. Set `FREEHAND_BIN` to override the executable.
+`npm test` runs the index and provider tests with a temporary home, the real FreeHand executable and a loopback model fixture. Set `FREEHAND_BIN` to override the executable. Installer tests use Python 3 with the standard `venv` module and stubbed release responses.
 
 `npm run test:switch` requires the `paseo`, `freehand`, `pi` and `codex` CLIs on PATH. It starts a disposable local daemon, imports a CLI session and verifies FreeHand → Pi → FreeHand → Codex → FreeHand. It checks actual requests to the local model endpoints, the timeline after reload and the import picker. Neither test command requires a paid model call.
 

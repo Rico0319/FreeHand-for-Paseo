@@ -14,6 +14,10 @@ Use Paseo 0.21.3 or later on a Linux or macOS daemon host. The plugin was tested
 
 Only one enabled plugin can register the `freehand` provider. The model picker may contact your model service. Set `PASEO_FREEHAND_MODELS` to a comma-separated list of model IDs or an empty string to skip discovery.
 
+## CLI updates
+
+**Settings → Providers → FreeHand** checks PyPI for stable releases or GitHub for commits on Microsoft’s main branch, depending on how you installed FreeHand. Checks send no prompts or session files. Only selecting **Update** downloads and installs the FreeHand CLI and its dependencies on the daemon host. The plugin runs `freehand update` for uv tool, pipx and supported Git installs, or upgrades `freehand-ai` with the environment’s pip for a pip install from PyPI. Installer output appears in Paseo. Use your original installer for pinned Git revisions or source checkouts.
+
 ## Permissions and limits
 
 **FreeHand runs commands, edits files and calls tools with the daemon account’s access without asking Paseo for approval.** Use trusted projects and MCP servers. FreeHand manages credentials and sends prompts, relevant files and tool results to the configured model service.
