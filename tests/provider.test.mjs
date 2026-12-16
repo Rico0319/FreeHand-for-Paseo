@@ -99,8 +99,12 @@ test("import a CLI session, replay the first task, continue and reopen the same 
   assert.match(JSON.stringify(requests[1].messages), /reply 1/);
   assert.ok(turn.some((e) => e.item?.detail?.output?.includes("test-marker")));
   assert.ok(turn.some((e) => e.usage?.inputTokens > 0));
+  const usage = turn.find((e) => e.type === "session.usage").usage;
+  assert.equal(usage.contextWindowUsedTokens, 24);
+  assert.equal(usage.contextWindowMaxTokens, 128000);
   await send(request("session.close", { sessionId: "a" }));
   const next = await open("b", persistence);
+  assert.deepEqual(next.find((e) => e.type === "session.usage").usage, usage);
   assert.deepEqual(
     next.filter((e) => e.item?.type === "user_message").map((e) => e.item.text),
     ["first task", "run the tool"],

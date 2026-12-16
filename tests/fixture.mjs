@@ -112,6 +112,7 @@ export async function fixture(commandFor) {
     JSON.stringify({
       provider: "openai-chat",
       model: "test-a",
+      context_window: 128000,
       api_base: "http://127.0.0.1:" + server.address().port + "/v1",
       api_key_env: "TEST_KEY",
       retry_budget_s: 0,

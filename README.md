@@ -103,20 +103,29 @@ FreeHand’s controller handles streaming, tool events, images and cancellation.
 
 ## Development
 
+### Compatibility checks
+
+[GitHub Actions](https://github.com/Rico0319/FreeHand-for-Paseo/actions/workflows/compatibility.yml) checks upstream versions daily at 10:17 UTC. The matrix pairs the minimum Paseo version from `paseo-plugin.json` and the latest stable CLI with both the current FreeHand PyPI release and Microsoft's exact `main` commit. The plugin SDK and client match each Paseo CLI. Pi and Codex are pinned for the handoff tests.
+
+Scheduled checks skip previously passing combinations when the plugin revision and upstream versions are unchanged and no compatibility issue is open. A missing cache marker causes a fresh run. Pull requests and relevant pushes to `main` run the matrix. Choose **Run workflow** to force a retest, or clear the checkbox to use the daily check's skip logic.
+
+Failures on `main` open or update a single issue mentioning the repository owner. The next passing matrix closes it. Test jobs have read-only repository permissions. Only the separate reporting job can write issues. No model keys are required. The workflow does not upgrade an existing installation or publish a registry update.
+
+### Local development
+
 Use Node.js 22.18 or later for the tests and import helper. From a clone, install the development dependencies and run the checks.
 
 ```sh
 npm ci --ignore-scripts
 npm run typecheck
-npm test
-npm run test:ask
-npm run test:history
-npm run test:switch
+npm run test:compat
 ```
 
 For a local installation, run `paseo plugin install "$PWD"` instead of the Git installation command above. Keep the checkout at the same path. After edits, run `npm run typecheck && paseo plugin reload freehand-for-paseo`.
 
 ### Tests
+
+`npm run test:compat` runs all four suites below, including the isolated daemon tests. Use Node.js 22.19 or newer for the Pi version used in CI.
 
 `npm test` runs the index and provider tests with a temporary home, the real FreeHand executable and a loopback model fixture. Set `FREEHAND_BIN` to override the executable. Installer tests use Python 3 with the standard `venv` module and stubbed release responses.
 

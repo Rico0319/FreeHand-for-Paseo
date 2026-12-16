@@ -17,7 +17,8 @@
     "import": "node --experimental-strip-types scripts/import.mjs",
     "test:switch": "node --test tests/provider-switch.mjs",
     "test:ask": "node --test tests/ask.mjs",
-    "test:history": "node --test tests/history.mjs"
+    "test:history": "node --test tests/history.mjs",
+    "test:compat": "node --experimental-strip-types --test --test-concurrency=2 tests/*.test.mjs tests/ask.mjs tests/history.mjs tests/provider-switch.mjs"
   },
   "devDependencies": {
     "@getpaseo/client": "0.21.3",

@@ -1,0 +1,180 @@
+name: Compatibility
+
+on:
+  schedule:
+    - cron: '17 10 * * *' # 10:17 UTC
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run the matrix even when these versions already passed
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'index.server.ts'
+      - 'paseo-plugin.json'
+      - 'package*.json'
+      - 'tsconfig.json'
+      - 'tests/**'
+      - '.github/compatibility-report.mjs'
+      - '.github/workflows/compatibility.yml'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      minimum: ${{ steps.resolve.outputs.minimum }}
+      latest: ${{ steps.resolve.outputs.latest }}
+      stable: ${{ steps.resolve.outputs.stable }}
+      main: ${{ steps.resolve.outputs.main }}
+      key: ${{ steps.resolve.outputs.key }}
+      passed: ${{ steps.skip.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve exact upstream versions once for all jobs
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          minimum=$(jq -er '.requirements.paseo | select(startswith(">=")) | ltrimstr(">=")' paseo-plugin.json)
+          latest=$(curl -fsSL --retry 3 https://registry.npmjs.org/@getpaseo%2fcli/latest | jq -er '.version')
+          stable=$(curl -fsSL --retry 3 https://pypi.org/pypi/freehand-ai/json | jq -er '.info.version')
+          main=$(git ls-remote --exit-code https://github.com/microsoft/FreeHand.git refs/heads/main | cut -f1)
+          for version in "$minimum" "$latest" "$stable"; do
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a stable x.y.z version'; exit 1; }
+          done
+          [[ "$main" =~ ^[0-9a-f]{40}$ ]]
+          {
+            echo "minimum=$minimum"
+            echo "latest=$latest"
+            echo "stable=$stable"
+            echo "main=$main"
+            echo "key=compat-$GITHUB_SHA-$minimum-$latest-$stable-$main"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Compatibility targets"
+            echo "- Plugin commit $GITHUB_SHA"
+            echo "- Paseo minimum $minimum and latest $latest"
+            echo "- FreeHand PyPI $stable and [main at ${main:0:10}](https://github.com/microsoft/FreeHand/commit/$main)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Look up the last successful combination
+        id: previous
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.force)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: compatibility-passed.txt
+          key: ${{ steps.resolve.outputs.key }}
+          lookup-only: true
+      - name: Retry unresolved failures even with an older success marker
+        id: skip
+        if: steps.previous.outputs.cache-hit == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pending=$(node .github/compatibility-report.mjs --pending)
+          if [[ "$pending" == false ]]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            echo 'Already passed for these revisions. Use Run workflow to retest.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  test:
+    needs: versions
+    if: needs.versions.outputs.passed != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        paseo: [minimum, latest]
+        freehand: [stable, main]
+    name: Paseo ${{ matrix.paseo }} ${{ needs.versions.outputs[matrix.paseo] }} / FreeHand ${{ matrix.freehand }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PASEO_VERSION: ${{ needs.versions.outputs[matrix.paseo] }}
+      FREEHAND_REF: ${{ needs.versions.outputs[matrix.freehand] }}
+      FREEHAND_CHANNEL: ${{ matrix.freehand }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install and typecheck against the selected Paseo SDK
+        run: |
+          npm ci --ignore-scripts --no-audit
+          if [[ "$(node -p "require('./node_modules/@getpaseo/plugin/package.json').version")" != "$PASEO_VERSION" ]]; then
+            npm install --ignore-scripts --no-save --no-audit \
+              "@getpaseo/plugin@$PASEO_VERSION" "@getpaseo/client@$PASEO_VERSION"
+          fi
+          npm run typecheck
+      - name: Install isolated CLI tools
+        run: |
+          npm install --ignore-scripts --no-audit --prefix "$RUNNER_TEMP/cli" \
+            "@getpaseo/cli@$PASEO_VERSION" @earendil-works/pi-coding-agent@1.10.0 @openai/codex@0.177.4
+          python -m venv "$RUNNER_TEMP/fh"
+          if [[ "$FREEHAND_CHANNEL" == main ]]; then
+            package="git+https://github.com/microsoft/FreeHand.git@$FREEHAND_REF"
+          else
+            package="freehand-ai==$FREEHAND_REF"
+          fi
+          "$RUNNER_TEMP/fh/bin/python" -m pip install --disable-pip-version-check "$package"
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/fh/bin" >> "$GITHUB_PATH"
+      - name: Run provider and daemon tests with loopback models
+        run: |
+          paseo --version
+          freehand --version
+          pi --version
+          codex --version
+          npm run test:compat
+
+  report:
+    needs: [versions, test]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.versions.result == 'failure' || needs.test.result == 'failure' || needs.test.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Track one issue for the current failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSIONS: ${{ toJSON(needs.versions.outputs) }}
+          COMPAT_RESULT: ${{ needs.test.result }}
+        run: node .github/compatibility-report.mjs
+      - name: Record success only after all four jobs passed
+        if: needs.test.result == 'success'
+        run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > compatibility-passed.txt
+      - if: needs.test.result == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: compatibility-passed.txt
+          key: ${{ needs.versions.outputs.key }}
