@@ -111,6 +111,18 @@ class Controls:
         if key == "model" and value not in self.models:
             self.models.append(value)
 
+    def change_service_tier(self, tier):
+        cfg = self.ctl.agent.cfg
+        if cfg.get("provider") != "openai-responses":
+            raise SettingsError("Fast mode is only supported for OpenAI Responses connections.")
+        if cfg.get("service_tier") == tier:
+            return
+        path = self.ctl.dir / "config.json"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved["service_tier"] = tier
+        session._atomic_write_json(path, saved)
+        cfg["service_tier"] = tier
+
 
 inventory = json.loads(os.environ.pop("PASEO_FH_CATALOG", "") or "{}")
 initial = {}
@@ -118,6 +130,8 @@ for key, field in [("PASEO_FH_MODEL", "model"), ("PASEO_FH_EFFORT", "reasoning_e
     value = os.environ.pop(key, "")
     if value:
         initial[field] = value
+raw_fast = os.environ.pop("PASEO_FH_FAST", "")
+initial_fast = True if raw_fast == "1" else False if raw_fast == "0" else None
 `;
 
 // Use the same user-facing flags for native discovery and direct sessions.

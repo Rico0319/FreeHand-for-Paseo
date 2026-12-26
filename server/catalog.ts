@@ -20,6 +20,7 @@ export const mode = {
 } as const;
 
 const effort = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
+const optionsSchema = z.object({ fast_mode: z.boolean().nullable().optional() }).strict();
 const inventory = z.object({
   scope: z.string(),
   models: z
@@ -68,7 +69,13 @@ export async function pythonLaunch(launch: ProviderLaunch): Promise<ProviderLaun
   return {
     command: await interpreter(launch),
     args: ["-I", "-c", native, ...cliArgs(launch)],
-    env: { ...launch.env, PASEO_FH_MODEL: "", PASEO_FH_EFFORT: "", PASEO_FH_CATALOG: "" },
+    env: {
+      ...launch.env,
+      PASEO_FH_MODEL: "",
+      PASEO_FH_EFFORT: "",
+      PASEO_FH_FAST: "",
+      PASEO_FH_CATALOG: "",
+    },
   };
 }
 
@@ -112,7 +119,7 @@ export function sessionConfig(
   resume: boolean,
   choices: string,
 ): ProviderSessionConfig {
-  const { model, thinkingOption, mode: selected, ...rest } = config;
+  const { model, thinkingOption, mode: selected, providerOptions, ...rest } = config;
   if (selected && selected !== mode.id)
     throw new Error("FreeHand only supports unattended execution.");
   if (
@@ -122,14 +129,19 @@ export function sessionConfig(
     !effort.safeParse(thinkingOption).success
   )
     throw new Error("Unknown FreeHand effort.");
+  const parsedOptions = optionsSchema.safeParse(providerOptions ?? {});
+  if (!parsedOptions.success) throw new Error("Unsupported FreeHand option.");
+  const fast = parsedOptions.data.fast_mode;
   return {
     ...rest,
+    providerOptions,
     env: {
       ...config.env,
       PASEO_FH_CATALOG: choices,
       PASEO_FH_MODEL: !resume && model && model !== "default" ? model : "",
       PASEO_FH_EFFORT:
         !resume && thinkingOption && thinkingOption !== "default" ? thinkingOption : "",
+      PASEO_FH_FAST: !resume && typeof fast === "boolean" ? (fast ? "1" : "0") : "",
     },
   };
 }
