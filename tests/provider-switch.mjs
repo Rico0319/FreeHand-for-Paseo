@@ -19,10 +19,21 @@ test("FreeHand → Pi → FreeHand → Codex → FreeHand keeps one Paseo conver
     for (const [n, target] of targets.entries()) {
       const text = "switch message " + n;
       const start = requests.length;
-      const result = await client.switchAgentProvider(id, { ...target, text });
+      // Since Paseo 0.23, switchAgentProvider only switches. Send the prompt
+      // and the switch together, as the composer does, on both host versions.
+      if (client.hostFeatures?.()?.imperativeProviderSwitch) {
+        await client.sendAgentMessage(id, text, {
+          providerSwitch: target,
+          activeTurnBehavior: "queue",
+        });
+      } else {
+        await client.switchAgentProvider(id, { ...target, text });
+      }
+      await paseo("wait", id, "--timeout", "15");
+      const result = await client.fetchAgent(id);
+      assert.ok(result, "missing agent after switch to " + target.provider);
       assert.equal(result.agent.id, id);
       assert.equal(result.agent.provider, target.provider);
-      await paseo("wait", id, "--timeout", "15");
       const sent = requests.slice(start).find((r) => JSON.stringify(r).includes(text));
       assert.ok(sent, "missing model request for " + target.provider);
       assert.ok(JSON.stringify(sent).includes(prior), "handoff omitted the prior message");

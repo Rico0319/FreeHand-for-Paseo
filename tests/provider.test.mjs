@@ -9,9 +9,22 @@ import { fixture } from "./fixture.mjs";
 
 const command = process.env.FREEHAND_BIN || "freehand";
 
+async function providerFixture(t) {
+  const f = await fixture();
+  const connections = [];
+  // A controller can still write a checkpoint after a turn is interrupted.
+  t.after(async () => {
+    try {
+      await Promise.all(connections.map((connection) => connection.close()));
+    } finally {
+      await f.close();
+    }
+  });
+  return { ...f, connections };
+}
+
 async function setup(t, existing) {
-  const f = existing ?? (await fixture());
-  if (!existing) t.after(() => f.close());
+  const f = existing ?? (await providerFixture(t));
   const registration = createProvider();
   const launch = { command, args: [], env: { ...f.env } };
   const connection = await registration.connect({
@@ -19,7 +32,7 @@ async function setup(t, existing) {
     versions: [1],
     capabilities: PROVIDER_CAPABILITIES,
   });
-  t.after(() => connection.close());
+  f.connections.push(connection);
   const events = [];
   connection.onEvent((e) => events.push(e));
   let counter = 0;
@@ -312,8 +325,7 @@ test("stable IDs through silent resume, attachments and consecutive interrupted 
 });
 
 test("a direct session does not need FreeHand's ACP server or an ACP probe", async (t) => {
-  const f = await fixture();
-  t.after(() => f.close());
+  const f = await providerFixture(t);
   const shim = join(f.home, "python");
   const { interpreter } = await import("../server/catalog.ts");
   const python = await interpreter({ command, args: [], env: f.env });
