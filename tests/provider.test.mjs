@@ -343,3 +343,62 @@ exec "${python}" -I -c 'import sys; sys.modules["freehand.acp"] = None; code = s
   await direct.open("without-acp");
   assert.equal((await direct.prompt("without-acp", "hello")).at(-1).state, "completed");
 });
+
+test("toggle fast_mode maps to service_tier priority on openai-responses sessions", async (t) => {
+  const { home, request, send, open, prompt, requests } = await setup(t);
+  const configPath = join(home, "config.json");
+  const initialConfig = JSON.parse(await readFile(configPath, "utf8"));
+  await writeFile(configPath, JSON.stringify({ ...initialConfig, provider: "openai-responses" }));
+  const before = await readFile(configPath, "utf8");
+  const opened = await open("fast", undefined, "skip", { providerOptions: { fast_mode: true } });
+  const persistence = opened.find((e) => e.persistence).persistence;
+  const initialState = opened.find((e) => e.config).config;
+  assert.equal(initialState.controls[0].key, "fast_mode");
+  assert.equal(initialState.controls[0].icon, "Zap");
+  assert.equal(initialState.providerOptions.fast_mode, true);
+  await prompt("fast", "hello");
+  assert.equal(requests.at(-1).service_tier, "priority");
+  const configure = async (changes, fail = false) => {
+    const result = await send(
+      request("session.configure", { sessionId: "fast", changes }),
+      undefined,
+      fail,
+    );
+    if (fail) return result.at(-1).error;
+    return result.find((e) => e.config).config;
+  };
+  assert.equal((await configure({ providerOptions: { fast_mode: false } })).providerOptions.fast_mode, false);
+  await prompt("fast", "normal");
+  assert.equal(requests.at(-1).service_tier, undefined);
+  assert.equal((await configure({ providerOptions: { fast_mode: true } })).providerOptions.fast_mode, true);
+  await send(request("session.close", { sessionId: "fast" }));
+  const reopened = await open("fast-reopened", persistence);
+  assert.equal(reopened.find((e) => e.config).config.providerOptions.fast_mode, true);
+  await send(request("session.close", { sessionId: "fast-reopened" }));
+  const reset = await open("fast-reset", persistence);
+  assert.equal(reset.find((e) => e.config).config.providerOptions.fast_mode, true);
+  const resetRes = await send(
+    request("session.configure", {
+      sessionId: "fast-reset",
+      changes: { providerOptions: { fast_mode: null } },
+    }),
+  );
+  assert.equal(resetRes.find((e) => e.config).config.providerOptions.fast_mode, false);
+  await send(
+    request("session.configure", {
+      sessionId: "fast-reset",
+      changes: { providerOptions: { unknown: true } },
+    }),
+    undefined,
+    true,
+  );
+  await send(
+    request("session.configure", {
+      sessionId: "fast-reset",
+      changes: { providerOptions: { fast_mode: "yes" } },
+    }),
+    undefined,
+    true,
+  );
+  assert.equal(await readFile(configPath, "utf8"), before);
+});

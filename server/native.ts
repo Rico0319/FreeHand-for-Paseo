@@ -53,7 +53,14 @@ class Native(Controls):
             if Path(json.loads(cfg.read_text())["workdir"]).resolve() != cwd:
                 raise SettingsError("FreeHand session belongs to another workspace.")
         else:
-            directory = session.create(cwd, interactive=True, overrides={**overrides, **initial})
+            session_overrides = {**overrides, **initial}
+            if initial_fast is not None:
+                effective = session.new_config(cwd, interactive=True, overrides=session_overrides)
+                if effective.get("provider") == "openai-responses":
+                    session_overrides["service_tier"] = "priority" if initial_fast else None
+                elif initial_fast is True:
+                    raise SettingsError("Fast mode is only supported for OpenAI Responses connections.")
+            directory = session.create(cwd, interactive=True, overrides=session_overrides)
         self.broker = acp_mcp.Broker(directory, specs)
         self.ctl = control.Controller(directory, cwd)
         if self.ctl.locked_elsewhere():
@@ -76,16 +83,42 @@ class Native(Controls):
     def config(self):
         cfg = self.ctl.agent.cfg
         efforts = session.model_efforts(cfg)
+        fast = (
+            {
+                "controls": [
+                    {
+                        "type": "toggle",
+                        "key": "fast_mode",
+                        "label": "Fast",
+                        "description": "Use OpenAI priority service tier for lower latency.",
+                        "icon": "Zap",
+                        "defaultValue": self.defaults.get("service_tier") == "priority",
+                    }
+                ],
+                "providerOptions": {"fast_mode": cfg.get("service_tier") == "priority"},
+            }
+            if cfg.get("provider") == "openai-responses"
+            else {"controls": [], "providerOptions": {}}
+        )
         return {"model": cfg["model"], "models": [{"id": m, "label": m} for m in self.models],
                 "modes": [], "thinkingOptions": [{"id": e, "label": e} for e in efforts],
-                **({"thinkingOption": cfg["reasoning_effort"]} if efforts else {})}
+                **({"thinkingOption": cfg["reasoning_effort"]} if efforts else {}), **fast}
 
     def configure(self, changes):
         if self.turn or self.ctl.busy:
             raise SettingsError("Finish or stop the current turn before changing settings.")
-        if changes.get("mode") not in (None, "freehand") or changes.get("providerOptions") or changes.get("settings"):
+        if changes.get("mode") not in (None, "freehand") or changes.get("settings"):
             raise SettingsError("Unsupported FreeHand setting.")
+        options = changes.get("providerOptions")
+        if options is not None:
+            if not isinstance(options, dict) or any(k != "fast_mode" for k in options):
+                raise SettingsError("Unsupported FreeHand setting.")
+            fast = options.get("fast_mode")
+            if "fast_mode" in options and fast is not None and type(fast) is not bool:
+                raise SettingsError("Fast mode must be true, false, or null.")
         with self.ctl.agent._session_lock():
+            if options is not None and "fast_mode" in options and self.ctl.agent.cfg.get("provider") != "openai-responses":
+                raise SettingsError("Fast mode is only supported for OpenAI Responses connections.")
             model = changes.get("model") or "default"
             if model == "default":
                 model = self.defaults.get("model")
@@ -97,6 +130,10 @@ class Native(Controls):
                 self.change("model", model)
             if "thinkingOption" in changes and offered:
                 self.change("reasoning_effort", effort)
+            if options is not None and "fast_mode" in options:
+                fast = options["fast_mode"]
+                tier = "priority" if fast is True else None if fast is False else self.defaults.get("service_tier")
+                self.change_service_tier(tier)
         return self.config()
 
     def item(self, kind, **fields):

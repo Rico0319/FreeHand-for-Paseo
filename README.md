@@ -60,7 +60,7 @@ Replace `SESSION_ID` with the ID. The helper reads the current shell's FreeHand 
 
 In a new, imported or resumed FreeHand chat, wait for the current turn to finish or stop it. Choose the model and effort in the composer before sending the next message. The next turn uses the new settings and retains the same FreeHand session ID and history.
 
-FreeHand reports the effort levels available for each model and adjusts the current effort when a model changes. Models with no configurable levels have no thinking picker. **FreeHand default** uses the connection's configured defaults. Changes persist in the individual session's `config.json`. Other chats and global defaults stay unchanged.
+FreeHand reports the effort levels available for each model and adjusts the current effort when a model changes. Models with no configurable levels have no thinking picker. **FreeHand default** uses the connection's configured defaults. On OpenAI Responses connections, the composer also exposes a **Fast** toggle (`fast_mode`) that sets FreeHand's session `service_tier` to `"priority"` (or resets it to the connection default when cleared). Changes persist in the individual session's `config.json`. Other chats and global defaults stay unchanged.
 
 The plugin uses [Paseo’s direct provider API](https://paseo.sh/docs/plugins/providers) and starts an isolated Python process for each session. It calls FreeHand’s native `Controller` under the session lock and suppresses the global preference write for model and effort changes. No installed FreeHand files change. This uses internal APIs from FreeHand 0.1.5. Re-run the tests after FreeHand upgrades. A gateway model that needs a different wire format requires a new FreeHand session to avoid rewriting the transcript.
 
